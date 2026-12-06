@@ -1,0 +1,162 @@
+// Atlassian REST access for ProofLedger (runs as the app; no egress outside Atlassian).
+import { asApp, route } from '@forge/api';
+
+async function json(res, what) {
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    const err = new Error(`${what} failed: ${res.status} ${body.slice(0, 300)}`);
+    err.status = res.status;
+    throw err;
+  }
+  return res.status === 204 ? null : res.json();
+}
+
+// Plain text to Atlassian Document Format (paragraphs, simple bullet lists).
+export function textToAdf(text) {
+  const content = [];
+  let list = null;
+  for (const line of String(text || '').split('\n')) {
+    const bullet = /^\s*[-*]\s+(.*)$/.exec(line);
+    if (bullet) {
+      if (!list) { list = { type: 'bulletList', content: [] }; content.push(list); }
+      list.content.push({ type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: bullet[1] }] }] });
+      continue;
+    }
+    list = null;
+    content.push(line.trim() ? { type: 'paragraph', content: [{ type: 'text', text: line }] } : { type: 'paragraph', content: [] });
+  }
+  return { type: 'doc', version: 1, content };
+}
+
+export function createAtlassian() {
+  return {
+    async getPage(pageId) {
+      const res = await asApp().requestConfluence(route`/wiki/api/v2/pages/${pageId}?body-format=storage`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (res.status === 404) return null;
+      const p = await json(res, 'get page');
+      // Trashed / archived pages no longer back a claim.
+      if (p.status && p.status !== 'current') return null;
+      return {
+        id: p.id,
+        title: p.title,
+        version: p.version && p.version.number,
+        body: p.body && p.body.storage ? p.body.storage.value : '',
+        spaceId: p.spaceId,
+        url: p._links && p._links.webui ? p._links.webui : null,
+      };
+    },
+
+    async firstSpace() {
+      const res = await asApp().requestConfluence(route`/wiki/api/v2/spaces?limit=25&type=global&status=current`, {
+        headers: { Accept: 'application/json' },
+      });
+      const data = await json(res, 'list spaces');
+      const spaces = data.results || [];
+      return spaces[0] ? { id: spaces[0].id, key: spaces[0].key, name: spaces[0].name } : null;
+    },
+
+    async findPageByTitle(spaceId, title) {
+      const res = await asApp().requestConfluence(route`/wiki/api/v2/spaces/${spaceId}/pages?title=${title}&limit=1`, {
+        headers: { Accept: 'application/json' },
+      });
+      const data = await json(res, 'find page');
+      return data.results && data.results[0] ? data.results[0].id : null;
+    },
+
+    async createPage({ spaceId, title, body }) {
+      const res = await asApp().requestConfluence(route`/wiki/api/v2/pages`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ spaceId, status: 'current', title, body: { representation: 'storage', value: body } }),
+      });
+      const p = await json(res, 'create page');
+      return { id: p.id, title: p.title, version: p.version && p.version.number, url: p._links && p._links.webui };
+    },
+
+    async updatePage({ id, title, version, body }) {
+      const res = await asApp().requestConfluence(route`/wiki/api/v2/pages/${id}`, {
+        method: 'PUT',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: String(id), status: 'current', title, body: { representation: 'storage', value: body }, version: { number: version, message: 'ProofLedger sync' } }),
+      });
+      return json(res, 'update page');
+    },
+
+    async getPageProperty(pageId, key) {
+      const res = await asApp().requestConfluence(route`/wiki/api/v2/pages/${pageId}/properties?key=${key}`, {
+        headers: { Accept: 'application/json' },
+      });
+      if (res.status === 404) return null;
+      const data = await json(res, 'get page property');
+      const p = data.results && data.results[0];
+      return p ? { id: p.id, key: p.key, value: p.value, version: p.version && p.version.number } : null;
+    },
+
+    async setPageProperty(pageId, key, value) {
+      const cur = await this.getPageProperty(pageId, key);
+      const res = cur
+        ? await asApp().requestConfluence(route`/wiki/api/v2/pages/${pageId}/properties/${cur.id}`, {
+          method: 'PUT',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key, value, version: { number: (cur.version || 1) + 1 } }),
+        })
+        : await asApp().requestConfluence(route`/wiki/api/v2/pages/${pageId}/properties`, {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key, value }),
+        });
+      return json(res, 'set page property');
+    },
+
+    async createIssue({ projectKey, issueType, summary, description, labels }) {
+      const res = await asApp().requestJira(route`/rest/api/3/issue`, {
+        method: 'POST',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fields: {
+            project: { key: projectKey },
+            issuetype: { name: issueType || 'Task' },
+            summary: String(summary).slice(0, 250),
+            description: textToAdf(description),
+            labels: labels || [],
+          },
+        }),
+      });
+      const data = await json(res, 'create issue');
+      return data.key;
+    },
+
+    async getIssue(issueIdOrKey) {
+      const res = await asApp().requestJira(route`/rest/api/3/issue/${issueIdOrKey}?fields=summary,description,status,labels,project`, {
+        headers: { Accept: 'application/json' },
+      });
+      return json(res, 'get issue');
+    },
+
+    async getVersion(versionId) {
+      const res = await asApp().requestJira(route`/rest/api/3/version/${versionId}`, {
+        headers: { Accept: 'application/json' },
+      });
+      return json(res, 'get version');
+    },
+
+    async listProjects() {
+      const res = await asApp().requestJira(route`/rest/api/3/project/search?maxResults=50`, {
+        headers: { Accept: 'application/json' },
+      });
+      const data = await json(res, 'list projects');
+      return (data.values || []).map((p) => ({ key: p.key, name: p.name, id: p.id }));
+    },
+  };
+}
+
+// Pull plain text out of an ADF document (issue descriptions).
+export function adfToText(node) {
+  if (!node) return '';
+  if (typeof node === 'string') return node;
+  if (node.type === 'text') return node.text || '';
+  const inner = (node.content || []).map(adfToText).join(node.type === 'doc' ? '\n' : '');
+  return ['paragraph', 'heading', 'listItem', 'codeBlock'].includes(node.type) ? `${inner}\n` : inner;
+}

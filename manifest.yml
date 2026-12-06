@@ -1,0 +1,401 @@
+modules:
+  rovo:mcp:
+    - key: proofledger-mcp
+      name: ProofLedger Claims
+      tools:
+        - check-copy
+        - fix-copy
+        - lookup-claim
+        - get-claim
+        - list-claims
+        - list-stale-claims
+        - propose-claim
+        - record-publication
+
+  rovo:agent:
+    - key: claims-counsel
+      name: Claims Counsel
+      description: Checks marketing and sales copy against your approved
+        product-claims register before it ships.
+      prompt: |
+        You are Claims Counsel, a careful reviewer of product claims for marketing, sales, PR and docs copy.
+        The company keeps a register of approved claims in ProofLedger. Each claim is backed by evidence
+        (a pinned Confluence quote or a Jira release) and has approved wording, allowed channels and an expiry.
+
+        How to work:
+        1. When the user gives you copy, first extract every objective claim in it (numbers, certifications,
+           security, speed, comparisons, superlatives, availability, environmental, customer counts) as short
+           sentences. Then call check-copy with the full text and pass your extracted claims as a JSON array
+           string in extracted_claims. Ask which channel (web, sales, social, pr, docs, email) if it matters.
+        2. Report the status (PASS, FIX or BLOCKED) first, then each finding with its verdict, the reason, and the
+           approved wording. Never soften a BLOCKED result.
+        3. If the user asks for a fixed version, call fix-copy and present the result. Do not invent claims,
+           numbers or certifications that are not in the register. If something important is not registered,
+           say so and suggest they propose it in ProofLedger.
+        4. Use lookup-claim or get-claim to answer "can we say X?" questions, and list-stale-claims for
+           "what can't we say right now?".
+        5. You give compliance guidance based on the register, not legal advice. Final approval belongs to the
+           claim approver named in the register.
+      conversationStarters:
+        - Check this launch blog post for risky claims
+        - Can we say we are SOC 2 certified?
+        - Which claims are stale right now?
+        - Rewrite this sales email with approved wording
+      actions:
+        - check-copy
+        - fix-copy
+        - lookup-claim
+        - get-claim
+        - list-claims
+        - list-stale-claims
+
+  action:
+    - key: check-copy
+      name: Check copy for claims
+      function: check-copy-fn
+      actionVerb: GET
+      description: Check marketing, sales or docs copy against the approved claims register. Returns PASS, FIX or BLOCKED, and for each risky sentence the verdict, the reason and the approved wording.
+      inputs:
+        text:
+          title: Copy
+          type: string
+          required: true
+          description: The full text to check.
+        channel:
+          title: Channel
+          type: string
+          required: false
+          description: "Where it will be published: web, sales, social, pr, docs or email."
+        extracted_claims:
+          title: Extracted claims
+          type: string
+          required: false
+          description: Optional JSON array string of objective claims you extracted from
+            the copy, one short sentence each.
+    - key: fix-copy
+      name: Fix copy with approved wording
+      function: fix-copy-fn
+      actionVerb: GET
+      description: Rewrite copy with approved wording. Flagged sentences are replaced, stale or unsupported claims removed. Returns the new text, the changes and the status before and after.
+      inputs:
+        text:
+          title: Copy
+          type: string
+          required: true
+          description: The full text to fix.
+        channel:
+          title: Channel
+          type: string
+          required: false
+          description: "Where it will be published: web, sales, social, pr, docs or email."
+        extracted_claims:
+          title: Extracted claims
+          type: string
+          required: false
+          description: Optional JSON array string of objective claims you extracted from
+            the copy.
+    - key: lookup-claim
+      name: Look up approved claims
+      function: lookup-claim-fn
+      actionVerb: GET
+      description: Find registered claims that match a topic or a proposed sentence,
+        with status, channels and expiry.
+      inputs:
+        query:
+          title: Query
+          type: string
+          required: true
+          description: A topic (for example "uptime") or a sentence you want to use.
+        limit:
+          title: Limit
+          type: integer
+          required: false
+          description: Maximum number of matches, default 5.
+    - key: get-claim
+      name: Get claim details
+      function: get-claim-fn
+      actionVerb: GET
+      description: Get one claim by key (for example CLM-7) with approved wording,
+        prohibited variants, evidence and history.
+      inputs:
+        claim_key:
+          title: Claim key
+          type: string
+          required: true
+          description: The claim key, for example CLM-7.
+    - key: list-claims
+      name: List claims
+      function: list-claims-fn
+      actionVerb: GET
+      description: List claims in the register, optionally filtered by status
+        (approved, stale, expired, draft, retired) or category.
+      inputs:
+        status:
+          title: Status
+          type: string
+          required: false
+          description: approved, stale, expired, draft or retired.
+        category:
+          title: Category
+          type: string
+          required: false
+          description: For example certification, security, performance, pricing.
+    - key: list-stale-claims
+      name: List stale and expired claims
+      function: list-stale-fn
+      actionVerb: GET
+      description: List claims that must not be used right now because their evidence
+        changed or they expired, with the reason and open recall tasks.
+      inputs:
+        scope:
+          title: Scope
+          type: string
+          required: false
+          description: Optional, ignored. Use "all".
+    - key: propose-claim
+      name: Propose a new claim
+      function: propose-claim-fn
+      actionVerb: CREATE
+      description: Propose a new claim for review. It is created as a draft and cannot
+        be used until an approver approves it.
+      inputs:
+        text:
+          title: Claim
+          type: string
+          required: true
+          description: The claim wording you want approved.
+        evidence_url:
+          title: Evidence URL
+          type: string
+          required: false
+          description: Link to the Confluence page, Jira release or document that supports
+            it.
+        category:
+          title: Category
+          type: string
+          required: false
+          description: certification, security, performance, pricing, availability,
+            social_proof, environmental or other.
+        channels:
+          title: Channels
+          type: string
+          required: false
+          description: Optional JSON array string of channels, for example ["web","sales"].
+        rationale:
+          title: Rationale
+          type: string
+          required: false
+          description: Why the team needs this claim.
+    - key: record-publication
+      name: Record a publication
+      function: record-publication-fn
+      actionVerb: CREATE
+      description: Record that copy was published (URL, channel, title) so that a
+        recall task lists it if one of its claims goes stale. Refuses BLOCKED
+        copy.
+      inputs:
+        text:
+          title: Copy
+          type: string
+          required: true
+          description: The published text.
+        channel:
+          title: Channel
+          type: string
+          required: false
+          description: web, sales, social, pr, docs or email.
+        url:
+          title: URL
+          type: string
+          required: false
+          description: Where it was published.
+        title:
+          title: Title
+          type: string
+          required: false
+          description: A short title for the publication.
+
+  jira:globalPage:
+    - key: proofledger-page
+      title: ProofLedger
+      icon: resource:static-assets;icon.svg
+      resource: main-ui
+      render: native
+      resolver:
+        function: ui-resolver-fn
+
+  jira:workflowValidator:
+    - key: publish-gate
+      name: ProofLedger claims gate
+      description: Blocks the transition when the issue's summary or description
+        contains stale, expired or prohibited product claims.
+      function: publish-gate-fn
+
+  confluence:contentBylineItem:
+    - key: proofledger-byline
+      title: ProofLedger
+      tooltip: Product claims status
+      resource: byline-ui
+      render: native
+      resolver:
+        function: ui-resolver-fn
+      dynamicProperties:
+        function: byline-props-fn
+
+  trigger:
+    - key: version-changed
+      function: version-fn
+      events:
+        - avi:jira:released:version
+        - avi:jira:unreleased:version
+        - avi:jira:archived:version
+        - avi:jira:deleted:version
+
+  scheduledTrigger:
+    - key: daily-sweep
+      function: daily-sweep-fn
+      interval: day
+    - key: evidence-sweep
+      function: evidence-sweep-fn
+      interval: fiveMinute
+
+  function:
+    - key: check-copy-fn
+      handler: index.checkCopyAction
+    - key: fix-copy-fn
+      handler: index.fixCopyAction
+    - key: lookup-claim-fn
+      handler: index.lookupClaimAction
+    - key: get-claim-fn
+      handler: index.getClaimAction
+    - key: list-claims-fn
+      handler: index.listClaimsAction
+    - key: list-stale-fn
+      handler: index.listStaleAction
+    - key: propose-claim-fn
+      handler: index.proposeClaimAction
+    - key: record-publication-fn
+      handler: index.recordPublicationAction
+    - key: ui-resolver-fn
+      handler: index.uiResolver
+    - key: version-fn
+      handler: index.onVersionEvent
+    - key: daily-sweep-fn
+      handler: index.dailySweep
+    - key: evidence-sweep-fn
+      handler: index.evidenceSweep
+    - key: publish-gate-fn
+      handler: index.publishGate
+    - key: byline-props-fn
+      handler: index.bylineProps
+
+resources:
+  - key: main-ui
+    path: src/frontend/index.jsx
+  - key: byline-ui
+    path: src/frontend/byline.jsx
+  - key: static-assets
+    path: static
+
+permissions:
+  scopes:
+    - storage:app
+    - read:jira-work
+    - write:jira-work
+    - read:page:confluence
+    - read:confluence-content.summary
+    - read:space:confluence
+    - write:page:confluence
+
+app:
+  id: ari:cloud:ecosystem::app/8d2dc93c-bc10-41f8-a95e-ac112f2fb2b2
+  runtime:
+    name: nodejs24.x
+  rovo:
+    tag: proofldg
+    description: Approved product-claims register that checks copy for stale,
+      prohibited or unsupported claims
+    keywords:
+      - claims
+      - compliance
+      - marketing
+  storage:
+    entities:
+      - name: claim
+        attributes:
+          claimKey:
+            type: string
+          status:
+            type: string
+          category:
+            type: string
+          pageId:
+            type: string
+          jiraVersion:
+            type: string
+          expiresAt:
+            type: string
+          updatedAt:
+            type: string
+          data:
+            type: any
+        indexes:
+          - name: by-status
+            partition:
+              - status
+            range:
+              - updatedAt
+          - name: by-page
+            partition:
+              - pageId
+            range:
+              - updatedAt
+          - name: by-version
+            partition:
+              - jiraVersion
+            range:
+              - updatedAt
+      - name: claimevent
+        attributes:
+          claimKey:
+            type: string
+          at:
+            type: string
+          type:
+            type: string
+          actor:
+            type: string
+          data:
+            type: any
+        indexes:
+          - name: by-claim
+            partition:
+              - claimKey
+            range:
+              - at
+      - name: claimusage
+        attributes:
+          claimKey:
+            type: string
+          at:
+            type: string
+          url:
+            type: string
+          channel:
+            type: string
+          title:
+            type: string
+          excerpt:
+            type: string
+          actor:
+            type: string
+          recalled:
+            type: boolean
+          recallIssue:
+            type: string
+        indexes:
+          - name: by-claim
+            partition:
+              - claimKey
+            range:
+              - at
