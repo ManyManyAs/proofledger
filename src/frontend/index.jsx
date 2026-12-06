@@ -248,6 +248,7 @@ function SettingsTab({ call, reload }) {
         <Heading size="small">Demo data</Heading>
         <Inline space="space.100">
           <Button onClick={async () => { const r = await call('loadDemo', { force: true }); setMsg(`Loaded ${r.loaded} demo claims.`); reload(); }}>Load Lumora Pay demo register</Button>
+          <Button appearance="warning" onClick={async () => { const r = await call('resetDemo', {}); setMsg(`Demo reset: ${r.claims} claims, evidence page restored (${(r.pinned || []).join(', ')}), sample publication recorded for ${(r.publication || []).join(', ') || 'none'}.`); reload(); }}>Reset demo</Button>
           <Button onClick={async () => { const r = await call('seedEvidencePage', {}); setMsg(`Evidence page "${r.page.title}" (id ${r.page.id}, space ${r.page.space}) now backs ${r.pinned.join(', ')}. Edit or delete a sentence on it to see the cascade.`); reload(); }}>Create demo evidence page in Confluence</Button>
         </Inline>
       </Stack>

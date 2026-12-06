@@ -137,8 +137,29 @@ describe('demo evidence page', () => {
     const page = atl.pages.get('3003');
     page.body = page.body.replace(/<p>Lumora Pay received[^<]*<\/p>/, '');
     page.version = 2;
+    const pub = await svc.recordPublication({ text: 'Lumora Pay has a SOC 2 Type II report. Customer data is encrypted at rest with AES-256 and in transit with TLS 1.2+.', channel: 'web', url: 'https://lumora.example/security', title: 'Security page' });
+    expect(pub.recorded).toBe(true);
+    expect(pub.claimKeys).toContain('CLM-1');
     const res = await cascade.onPageUpdated('3003');
     expect(res.filter((x) => x.changed).map((x) => x.claimKey)).toEqual(['CLM-1']);
+  });
+});
+
+describe('demo reset', () => {
+  it('restores removed sentences on an existing evidence page and clears publications', async () => {
+    atl.updatePage = async ({ id, body, version }) => { const pg = atl.pages.get(String(id)); pg.body = body; pg.version = version; };
+    await svc.seedEvidencePage('u1');
+    atl.findPageByTitle = async () => '3003';
+    atl.pages.set('3003', { id: '3003', title: 'x', version: 5, body: '<p>nothing left</p>' });
+    await svc.recordPublication({ text: 'Lumora Pay has a SOC 2 Type II report.', channel: 'web' });
+    expect(await store.clearUsages()).toBe(1);
+    await store.seed(LUMORA_CLAIMS);
+    const r = await svc.seedEvidencePage('u1', { restore: true });
+    expect(r.pinned).toContain('CLM-1');
+    expect(atl.pages.get('3003').body).toMatch(/SOC 2 Type II report covering/);
+    expect(atl.pages.get('3003').version).toBe(6);
+    const res = await cascade.onPageUpdated('3003');
+    expect(res.every((x) => !x.changed)).toBe(true);
   });
 });
 

@@ -143,6 +143,18 @@ rw('loadDemo', async (p, c, { store }) => {
   return { loaded: await store.seed(LUMORA_CLAIMS, actorOf(c) || 'demo') };
 });
 rw('seedEvidencePage', async (p, c, { svc }) => svc.seedEvidencePage(actorOf(c)));
+// Demo reset for repeatable walkthroughs: demo register, restored evidence page, one sample publication.
+rw('resetDemo', async (p, c, { store, svc }) => {
+  const actor = actorOf(c) || 'demo';
+  await store.seed(LUMORA_CLAIMS, actor);
+  const cleared = await store.clearUsages();
+  const evidence = await svc.seedEvidencePage(actor, { restore: true });
+  const pub = await svc.recordPublication({
+    text: 'Lumora Pay has a SOC 2 Type II report. Customer data is encrypted at rest with AES-256 and in transit with TLS 1.2+.',
+    channel: 'web', url: 'https://lumora.example/security', title: 'Security page', actor,
+  });
+  return { claims: LUMORA_CLAIMS.length, cleared, page: evidence.page, pinned: evidence.pinned, publication: pub.claimKeys };
+});
 r('checkPage', async (p, c, { svc }) => svc.checkPage(p.pageId));
 
 export const uiResolver = resolver.getDefinitions();

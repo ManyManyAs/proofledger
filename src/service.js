@@ -195,24 +195,28 @@ export function createService({ store, atl }) {
     },
 
     // Demo: create a Confluence "facts" page and pin the matching demo claims to its sentences.
-    async seedEvidencePage(actor) {
+    async seedEvidencePage(actor, { restore = false } = {}) {
       const space = await atl.firstSpace();
       if (!space) throw new Error('No Confluence space found to create the demo page in');
       const label = 'Security & Compliance Facts';
       const pinned = (await register()).filter((c) => c.evidence && c.evidence.label === label && c.evidence.quote && c.status === 'approved');
       if (!pinned.length) throw new Error('Load the demo register first');
       const title = 'Lumora Pay: Security & Compliance Facts';
+      const body = [
+        '<p>This page is the single source of truth for security and compliance statements about Lumora Pay. Marketing, sales and PR may only use claims that are backed by a sentence on this page.</p>',
+        '<h2>Attestations and certifications</h2>',
+        ...pinned.map((c) => `<p>${escapeHtml(c.evidence.quote)}</p>`),
+        '<h2>Contacts</h2><p>Security team: security@lumora.example. Legal review: legal@lumora.example.</p>',
+      ].join('');
       let page;
       const existing = await atl.findPageByTitle(space.id, title);
       if (existing) {
         page = await atl.getPage(existing);
+        if (restore && page) {
+          await atl.updatePage({ id: page.id, title, version: (page.version || 1) + 1, body });
+          page = await atl.getPage(existing);
+        }
       } else {
-        const body = [
-          '<p>This page is the single source of truth for security and compliance statements about Lumora Pay. Marketing, sales and PR may only use claims that are backed by a sentence on this page.</p>',
-          '<h2>Attestations and certifications</h2>',
-          ...pinned.map((c) => `<p>${escapeHtml(c.evidence.quote)}</p>`),
-          '<h2>Contacts</h2><p>Security team: security@lumora.example. Legal review: legal@lumora.example.</p>',
-        ].join('');
         page = await atl.createPage({ spaceId: space.id, title, body });
       }
       const keys = [];

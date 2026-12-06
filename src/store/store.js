@@ -177,6 +177,12 @@ export function createStore(backend) {
       return out;
     },
 
+    async clearUsages() {
+      const rows = await backend.all(USAGE);
+      for (const r of rows) await backend.delete(USAGE, r.key);
+      return rows.length;
+    },
+
     async usages(claimKey) {
       return (await backend.queryEq(USAGE, 'claimKey', claimKey)).map((r) => ({ key: r.key, ...r.value }));
     },

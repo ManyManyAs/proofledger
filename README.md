@@ -36,7 +36,7 @@ Marketing, sales and PR teams constantly repeat product claims: "SOC 2 Type II",
 - **Forge, Runs on Atlassian**: no external egress; all data stays in Forge storage (Custom Entities with indexes by status, evidence page and Jira version) and Atlassian REST APIs.
 - **One register, two products**: Forge storage is per installation, so the register lives in the Jira installation. It is mirrored to a "ProofLedger Register" Confluence page (human-readable table + content properties) for the Confluence byline and Rovo in Confluence; writes made from Confluence are queued in an outbox that Jira drains every 5 minutes.
 - **Evidence watcher**: every 5 minutes the Jira side compares evidence page versions and re-checks the pinned quotes; Jira version events are handled in real time.
-- **Deterministic engine** (`src/engine`): normalisation, synonym and number handling (qualifiers "up to", "over", approximations), trigram similarity, risk lexicon. 149 unit and golden tests.
+- **Deterministic engine** (`src/engine`): normalisation, synonym and number handling (qualifiers "up to", "over", approximations), trigram similarity, risk lexicon. 152 unit and golden tests.
 
 ```
 src/
@@ -53,7 +53,7 @@ src/
 ## Try it
 
 1. Install the app on a Jira + Confluence site.
-2. Open **Apps -> ProofLedger** in Jira -> **Settings** -> *Load Lumora Pay demo register*, then *Create demo evidence page in Confluence*, and pick a recall project.
+2. Open **Apps -> ProofLedger** in Jira -> **Settings** -> *Load Lumora Pay demo register*, then *Create demo evidence page in Confluence*, and pick a recall project. *Reset demo* brings the register, the evidence page and a sample publication back to a clean state at any time.
 3. **Check** tab: paste `Lumora Pay is SOC 2 certified and reconciles payouts 60% faster.` -> BLOCKED / FIX with approved wording.
 4. Edit the demo evidence page in Confluence and delete the SOC 2 sentence -> within minutes CLM-1 turns STALE and a recall task appears in Jira.
 5. In Rovo chat pick **Claims Counsel** and ask it to check a blog post.
@@ -63,7 +63,7 @@ src/
 
 ```
 npm install
-npm test            # vitest, 149 tests
+npm test            # vitest, 152 tests
 forge lint
 forge deploy -e development
 forge install --site <site>.atlassian.net --product jira
