@@ -368,8 +368,6 @@ app:
             type: string
           actor:
             type: string
-          seq:
-            type: integer
           data:
             type: any
         indexes:

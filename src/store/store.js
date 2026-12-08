@@ -105,7 +105,7 @@ export function createStore(backend) {
     const at = nowIso();
     const n = await nextNumber('event');
     const key = `${claimKey}#${at}#${n}`;
-    await backend.set(EVENT, key, { claimKey, at, seq: n, type, actor: actor || 'system', data: detail });
+    await backend.set(EVENT, key, { claimKey, at, type, actor: actor || 'system', data: detail });
     return { key, claimKey, at, type, actor, ...detail };
   }
 
@@ -160,12 +160,12 @@ export function createStore(backend) {
     },
 
     async allEvents() {
-      return (await backend.all(EVENT)).map((r) => r.value);
+      return (await backend.all(EVENT)).map(withSeq);
     },
 
     async events(claimKey) {
       return (await backend.queryEq(EVENT, 'claimKey', claimKey))
-        .map((r) => r.value)
+        .map(withSeq)
         .sort(newestFirst);
     },
 
@@ -237,6 +237,12 @@ export function defaultSettings() {
     customTerms: [],
     separationOfDuties: true,
   };
+}
+
+// Event keys end in a global counter (<claimKey>#<iso>#<n>), which orders events logged in the same ms.
+function withSeq(r) {
+  const n = parseInt(String(r.key || '').split('#').pop(), 10);
+  return { ...r.value, seq: Number.isFinite(n) ? n : 0 };
 }
 
 export function newestFirst(a, b) {
