@@ -242,3 +242,95 @@ describe('utils', () => {
     expect(adfToText(adf)).toMatch(/Hello/);
   });
 });
+
+describe('approval workflow and audit', () => {
+  it('a claim goes draft -> pending -> approved with a frozen record', async () => {
+    const p = await svc.propose({ text: 'Lumora Pay settles EUR payouts same day', evidenceUrl: 'https://lumora.example/fx', actor: 'alice-account-0000000001', requestApproval: true });
+    expect(p.status).toBe('pending');
+    const c = await svc.approve(p.claimKey, { actor: 'bob-account-00000000002', approver: 'Bob (Legal)', note: 'Checked against the FX ops runbook' });
+    expect(c.status).toBe('approved');
+    expect(c.approval.wording).toBe('Lumora Pay settles EUR payouts same day');
+    expect(c.approval.evidence.url).toBe('https://lumora.example/fx');
+    expect(c.approval.by).toBe('bob-account-00000000002');
+    const log = await svc.auditLog({ claimKey: p.claimKey });
+    expect(log.map((e) => e.type)).toEqual(['status:approved', 'approval:requested', 'proposed']);
+    expect(log[0].detail).toMatch(/Bob \(Legal\).*Wording.*Note: Checked/);
+  });
+
+  it('the requester cannot approve their own claim', async () => {
+    const p = await svc.propose({ text: 'Lumora Pay settles EUR payouts same day', evidenceUrl: 'https://x', actor: 'alice-account-0000000001', requestApproval: true });
+    await expect(svc.approve(p.claimKey, { actor: 'alice-account-0000000001' })).rejects.toThrow(/second person/);
+  });
+
+  it('separation of duties can be switched off', async () => {
+    await store.saveSettings({ separationOfDuties: false });
+    const p = await svc.propose({ text: 'Lumora Pay settles EUR payouts same day', evidenceUrl: 'https://x', actor: 'alice-account-0000000001', requestApproval: true });
+    expect((await svc.approve(p.claimKey, { actor: 'alice-account-0000000001' })).status).toBe('approved');
+  });
+
+  it('no approval without evidence', async () => {
+    const p = await svc.propose({ text: 'Lumora Pay settles EUR payouts same day', actor: 'alice-account-0000000001' });
+    expect(p.status).toBe('draft');
+    await expect(svc.approve(p.claimKey, { actor: 'bob-account-00000000002' })).rejects.toThrow(/Pin evidence/);
+  });
+
+  it('rejection needs a reason and sends the claim back to draft', async () => {
+    const p = await svc.propose({ text: 'Lumora Pay settles EUR payouts same day', evidenceUrl: 'https://x', actor: 'a', requestApproval: true });
+    await expect(svc.reject(p.claimKey, { actor: 'b' })).rejects.toThrow(/why/);
+    const c = await svc.reject(p.claimKey, { actor: 'b', note: 'Only true for SEPA Instant' });
+    expect(c.status).toBe('draft');
+    expect((await svc.auditLog({ claimKey: p.claimKey }))[0].detail).toMatch(/SEPA Instant/);
+  });
+
+  it('changing approved wording voids the approval', async () => {
+    const prev = await store.getClaim('CLM-7');
+    const c = await svc.updateClaim({ ...prev, canonical: 'Lumora Pay reconciles payouts up to 60% faster than manual reconciliation' }, 'carol');
+    expect(c.status).toBe('pending');
+    expect((await svc.auditLog({ claimKey: 'CLM-7' }))[0].detail).toMatch(/approved wording changed/);
+    expect((await svc.check({ text: 'Lumora Pay reconciles payouts up to 60% faster than manual reconciliation.', now: DEMO_NOW })).status).not.toBe('PASS');
+  });
+
+  it('narrowing an approved claim keeps it approved', async () => {
+    const prev = await store.getClaim('CLM-1');
+    const c = await svc.updateClaim({ ...prev, channels: ['web'], prohibitedVariants: [...prev.prohibitedVariants, { text: 'SOC 2 accredited' }] }, 'carol');
+    expect(c.status).toBe('approved');
+  });
+
+  it('re-approving a stale claim records what it replaced', async () => {
+    const c = await svc.approve('CLM-4', { actor: 'dana', note: 'BAA sentence restored in v15' });
+    expect(c.approval.replaced).toMatch(/BAA sentence was removed/);
+    expect((await svc.auditLog({ claimKey: 'CLM-4' }))[0].detail).toMatch(/Re-approved after/);
+  });
+
+  it('audit log spans all claims, newest first', async () => {
+    await store.setStatus('CLM-2', 'stale', 'test', 'me');
+    const log = await svc.auditLog({});
+    expect(log.length).toBeGreaterThan(25);
+    expect(log[0].claimKey).toBe('CLM-2');
+    for (let i = 1; i < log.length; i++) expect(log[i - 1].at >= log[i].at).toBe(true);
+  });
+
+  it('audit export writes a Confluence page with user mentions', async () => {
+    await svc.approve('CLM-4', { actor: '712020:1a2b3c4d-0000-1111-2222-333344445555', note: 'ok' });
+    const r = await svc.exportAudit('712020:1a2b3c4d-0000-1111-2222-333344445555');
+    expect(r.events).toBeGreaterThan(25);
+    const body = atl.pages.get('3003').body;
+    expect(body).toMatch(/ri:account-id="712020:1a2b3c4d/);
+    expect(body).toMatch(/<td>CLM-4<\/td>/);
+    expect((await svc.auditLog({}))[0].type).toBe('audit:exported');
+  });
+});
+
+describe('checkForAgent and fixCopy with review', () => {
+  it('fix leaves sentences that need a person untouched', async () => {
+    const text = 'Lumora Pay has a PCI attestation. Lumora Pay is SOC 2 certified.';
+    const r = await svc.fixCopy({ text, now: DEMO_NOW });
+    expect(r.text).toMatch(/PCI attestation/);
+    expect(r.text).toMatch(/SOC 2 Type II report/);
+  });
+  it('agent is told not to rewrite review sentences', async () => {
+    const r = await svc.checkForAgent({ text: 'Lumora Pay has a PCI attestation.', now: DEMO_NOW });
+    expect(r.instruction).toMatch(/person/);
+    expect(r.findings[0].confidence).toBe('low');
+  });
+});

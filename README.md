@@ -11,8 +11,10 @@ Marketing, sales and PR teams constantly repeat product claims: "SOC 2 Type II",
 | **Register** | Approved wording, aliases, prohibited variants, required qualifiers, allowed channels, expiry, owner and approver for every claim. Lives in Jira (global page). |
 | **Evidence pinning** | Each claim is pinned to a sentence on a Confluence page or to a Jira release (fix version). |
 | **Cascade** | Evidence changes -> the claim goes **STALE** -> a recall task is opened in Jira listing every recorded publication of that claim. Triggers: quoted sentence edited/removed, page deleted/trashed, Jira version un-released / archived / deleted, claim expiry. |
-| **Copy checker** | Deterministic engine: splits copy into sentences and clauses, finds objective claims (certifications, security, performance, numbers, superlatives, environmental, pricing, AI...), matches them to the register and returns `PASS / FIX / BLOCKED` with a verdict per sentence: `APPROVED`, `APPROVED_CHANNEL_MISMATCH`, `NEEDS_QUALIFIER`, `NUMBER_MISMATCH`, `UNREGISTERED`, `STALE`, `EXPIRED`, `PROHIBITED`. |
-| **Auto-fix** | Rewrites copy with approved wording and removes stale claims. |
+| **Copy checker** | Deterministic engine: splits copy into sentences and clauses, finds objective claims (certifications, security, performance, numbers, superlatives, environmental, pricing, AI...), matches them to the register and returns `PASS / FIX / BLOCKED` with a verdict per sentence: `APPROVED`, `APPROVED_CHANNEL_MISMATCH`, `NEEDS_QUALIFIER`, `NUMBER_MISMATCH`, `NEEDS_REVIEW`, `UNREGISTERED`, `STALE`, `EXPIRED`, `PROHIBITED`. Every finding carries a confidence (high, medium, low). A sentence that is only close to a registered claim gets `NEEDS_REVIEW`: the engine does not guess and does not rewrite it, a person decides. |
+| **Auto-fix** | Rewrites copy with approved wording and removes stale claims. Leaves `NEEDS_REVIEW` sentences alone. |
+| **Approvals** | Draft -> sent for approval -> approved or rejected with a reason. The approver signs off once on the exact wording and the evidence version; after that every team reuses the claim. Two-person rule: whoever drafts or requests a claim cannot approve it. Editing the wording or evidence of an approved claim voids the approval and sends it back. |
+| **Audit log** | Every proposal, approval, rejection, evidence change and recall, with who and when. Export to a Confluence page for auditors who do not use the app. |
 | **MCP server** | 8 tools exposed through Forge `rovo:mcp`, usable from any MCP client (Claude, Cursor, VS Code...) via `https://mcp.atlassian.com/forge/<appId>` with OAuth 2.1. |
 | **Rovo agent** | *Claims Counsel* reviews copy in Jira and Confluence chats, explains each finding and proposes compliant wording. |
 | **Workflow gate** | A Jira workflow validator blocks transitions (e.g. "Ready to publish") when the issue's copy contains BLOCKED claims. |
@@ -55,9 +57,10 @@ src/
 1. Install the app on a Jira + Confluence site.
 2. Open **Apps -> ProofLedger** in Jira -> **Settings** -> *Load Lumora Pay demo register*, then *Create demo evidence page in Confluence*, and pick a recall project. *Reset demo* brings the register, the evidence page and a sample publication back to a clean state at any time.
 3. **Check** tab: paste `Lumora Pay is SOC 2 certified and reconciles payouts 60% faster.` -> BLOCKED / FIX with approved wording.
-4. Edit the demo evidence page in Confluence and delete the SOC 2 sentence -> within minutes CLM-1 turns STALE and a recall task appears in Jira.
-5. In Rovo chat pick **Claims Counsel** and ask it to check a blog post.
-6. External MCP: a site admin enables *Expose tools to MCP-compatible apps* for ProofLedger in admin.atlassian.com (Apps -> Sites -> Connected apps), then add `https://mcp.atlassian.com/forge/8d2dc93c-bc10-41f8-a95e-ac112f2fb2b2` to your MCP client.
+4. **Approvals**: on a check result, *Propose as a claim* on an UNREGISTERED sentence, add evidence, *Send for approval*. A second person approves it with a note; the **Audit** tab shows the record and *Export to Confluence* freezes it as a page.
+5. Edit the demo evidence page in Confluence and delete the SOC 2 sentence -> within minutes CLM-1 turns STALE and a recall task appears in Jira.
+6. In Rovo chat pick **Claims Counsel** and ask it to check a blog post.
+7. External MCP: a site admin enables *Expose tools to MCP-compatible apps* for ProofLedger in admin.atlassian.com (Apps -> Sites -> Connected apps), then add `https://mcp.atlassian.com/forge/8d2dc93c-bc10-41f8-a95e-ac112f2fb2b2` to your MCP client.
 
 ## Development
 

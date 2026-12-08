@@ -105,7 +105,7 @@ export function createStore(backend) {
     const at = nowIso();
     const n = await nextNumber('event');
     const key = `${claimKey}#${at}#${n}`;
-    await backend.set(EVENT, key, { claimKey, at, type, actor: actor || 'system', data: detail });
+    await backend.set(EVENT, key, { claimKey, at, seq: n, type, actor: actor || 'system', data: detail });
     return { key, claimKey, at, type, actor, ...detail };
   }
 
@@ -127,9 +127,11 @@ export function createStore(backend) {
 
     async saveClaim(claim, actor, eventType = 'updated', detail = {}) {
       const c = { ...claim };
+      const isNew = !c.key;
       if (!c.key) c.key = `CLM-${await nextNumber('claim')}`;
       c.updatedAt = nowIso();
       if (!c.createdAt) c.createdAt = c.updatedAt;
+      if (isNew && actor && !c.createdBy) c.createdBy = actor;
       await backend.set(CLAIM, c.key, toRow(c));
       await logEvent(c.key, eventType, detail, actor);
       return c;
@@ -157,10 +159,14 @@ export function createStore(backend) {
       return (await backend.queryEq(CLAIM, 'jiraVersion', String(name))).map((r) => r.value.data);
     },
 
+    async allEvents() {
+      return (await backend.all(EVENT)).map((r) => r.value);
+    },
+
     async events(claimKey) {
       return (await backend.queryEq(EVENT, 'claimKey', claimKey))
         .map((r) => r.value)
-        .sort((a, b) => (a.at < b.at ? 1 : -1));
+        .sort(newestFirst);
     },
 
     // Record that copy using some claims was published somewhere (for recall).
@@ -229,7 +235,13 @@ export function defaultSettings() {
     blockOnUnregistered: false,
     publishGateStatuses: ['Published', 'Done'],
     customTerms: [],
+    separationOfDuties: true,
   };
+}
+
+export function newestFirst(a, b) {
+  if (a.at !== b.at) return a.at < b.at ? 1 : -1;
+  return (b.seq || 0) - (a.seq || 0);
 }
 
 function keyNum(k) {

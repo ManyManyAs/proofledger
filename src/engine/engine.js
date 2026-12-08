@@ -18,6 +18,7 @@ export const VERDICTS = {
   APPROVED_CHANNEL_MISMATCH: { severity: 2, status: 'FIX' },
   NEEDS_QUALIFIER: { severity: 2, status: 'FIX' },
   NUMBER_MISMATCH: { severity: 3, status: 'FIX' },
+  NEEDS_REVIEW: { severity: 2, status: 'FIX' },
   UNREGISTERED: { severity: 3, status: 'FIX' },
   STALE: { severity: 4, status: 'BLOCKED' },
   EXPIRED: { severity: 4, status: 'BLOCKED' },
@@ -26,6 +27,17 @@ export const VERDICTS = {
 
 const STATUS_RANK = { PASS: 0, FIX: 1, BLOCKED: 2 };
 const MATCH_THRESHOLD = 0.75;
+// Between REVIEW_THRESHOLD and MATCH_THRESHOLD a sentence is close to a registered claim but not a
+// confident match. The engine does not guess: it hands the sentence to a person (NEEDS_REVIEW).
+const REVIEW_THRESHOLD = 0.55;
+
+// How sure the engine is about a finding: exact wording rules are high, fuzzy matches lower.
+export function confidenceOf(verdict, score) {
+  if (verdict === 'NEEDS_REVIEW') return 'low';
+  if (verdict === 'PROHIBITED') return 'high';
+  if (score === undefined || score === null) return 'medium';
+  return score >= 0.9 ? 'high' : score >= MATCH_THRESHOLD ? 'medium' : 'low';
+}
 
 function claimPhrases(claim) {
   return [claim.canonical, ...(claim.aliases || [])].filter(Boolean);
@@ -176,9 +188,9 @@ function judgeAgainstClaim(seg, claim, ctx) {
       suggestedText: null,
     });
   }
-  if (claim.status === 'draft') {
+  if (claim.status === 'draft' || claim.status === 'pending') {
     return buildFinding({ ...seg, verdict: 'UNREGISTERED' }, claim, {
-      why: `${claim.key} is still a draft and has not been approved.`,
+      why: `${claim.key} is ${claim.status === 'pending' ? 'waiting for approval' : 'still a draft'} and has not been approved.`,
       suggestedText: null,
     });
   }
@@ -234,6 +246,18 @@ function bestClaim(text, claims) {
   return bestScore >= MATCH_THRESHOLD ? { claim: best, score: bestScore } : null;
 }
 
+// The closest usable claim below the match threshold, if it is close enough to need a human look.
+function nearMiss(text, claims) {
+  let best = null;
+  let bestScore = 0;
+  for (const c of claims) {
+    if (!['approved', 'stale', 'expired'].includes(c.status)) continue;
+    const s = scoreMatch(text, c);
+    if (s > bestScore) { best = c; bestScore = s; }
+  }
+  return bestScore >= REVIEW_THRESHOLD && bestScore < MATCH_THRESHOLD ? { claim: best, score: bestScore } : null;
+}
+
 function locate(text, needle) {
   const n = String(needle || '').trim();
   if (!n) return -1;
@@ -286,13 +310,27 @@ export function checkCopy(text, claims, opts = {}) {
         why: `"${prohibited.variant.text}" is a prohibited wording${prohibited.variant.reason ? `: ${prohibited.variant.reason}` : ''}.`,
         suggestedText: prohibited.variant.replacement || prohibited.claim.canonical,
         matched: prohibited.variant.text,
+        confidence: 'high',
       });
     }
     const match = bestClaim(seg.text, register);
-    if (match) return { ...judgeAgainstClaim(base, match.claim, ctx), score: round(match.score) };
+    if (match) {
+      const f = judgeAgainstClaim(base, match.claim, ctx);
+      return { ...f, score: round(match.score), confidence: confidenceOf(f.verdict, match.score) };
+    }
     if (seg.risks.length || seg.hasNumber || seg.extracted) {
       // Something claim-like that the register does not cover.
       if (!seg.risks.length && !seg.extracted && !looksLikeClaim(seg.text)) return null;
+      const close = nearMiss(seg.text, register);
+      if (close) {
+        return buildFinding({ ...base, verdict: 'NEEDS_REVIEW' }, close.claim, {
+          why: `Close to ${close.claim.key} ("${close.claim.canonical}") but not a confident match (${Math.round(close.score * 100)}%). A person should decide whether ${close.claim.key} covers this sentence.`,
+          suggestedText: null,
+          nearest: [close.claim.key],
+          score: round(close.score),
+          confidence: 'low',
+        });
+      }
       const near = nearestClaims(seg.text, register, 2);
       return buildFinding({ ...base, verdict: 'UNREGISTERED' }, null, {
         why: seg.risks.length
@@ -301,6 +339,7 @@ export function checkCopy(text, claims, opts = {}) {
         suggestedText: near.length ? near[0].canonical : null,
         nearest: near.map((c) => c.key),
         categories: unique(seg.risks.map((r) => r.category)),
+        confidence: seg.risks.length || seg.extracted ? 'medium' : 'low',
       });
     }
     return null;
@@ -390,15 +429,17 @@ export function summarize(findings, register = []) {
   const counts = {};
   for (const f of findings) counts[f.verdict] = (counts[f.verdict] || 0) + 1;
   const worst = findings.reduce((w, f) => (!w || f.severity > w.severity ? f : w), null);
+  const review = counts.NEEDS_REVIEW || 0;
   return {
     status,
     worstVerdict: worst ? worst.verdict : null,
     counts,
     findings: findings.sort((a, b) => (a.start ?? 1e9) - (b.start ?? 1e9)),
     registerSize: register.length,
+    needsReview: review,
     summary: status === 'PASS'
-      ? (findings.length ? `PASS: ${findings.length} claim(s), all approved.` : 'PASS: no objective claims found.')
-      : `${status}: ${Object.entries(counts).filter(([k]) => k !== 'APPROVED').map(([k, v]) => `${v} ${k}`).join(', ')}.`,
+      ? (findings.length ? `PASS: ${findings.length} claim(s), all approved.` : 'PASS: no claims recognised. ProofLedger only knows the claims in the register and its risk terms, so a person still owns the final read.')
+      : `${status}: ${Object.entries(counts).filter(([k]) => k !== 'APPROVED').map(([k, v]) => `${v} ${k}`).join(', ')}.${review ? ` ${review} sentence(s) need a person to decide.` : ''}`,
   };
 }
 

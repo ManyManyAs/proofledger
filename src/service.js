@@ -3,6 +3,7 @@ import { checkCopy, lookupClaim } from './engine/engine.js';
 import { findRiskTerms } from './engine/lexicon.js';
 import { splitSentences } from './engine/normalize.js';
 import { htmlToText } from './cascade.js';
+import { newestFirst } from './store/store.js';
 
 const MAX_FINDINGS = 25;
 
@@ -18,7 +19,7 @@ export function parseList(value) {
 
 // Compact a finding for agents: only what they need to act.
 function compactFinding(f) {
-  const o = { verdict: f.verdict, text: f.text, why: f.why };
+  const o = { verdict: f.verdict, text: f.text, why: f.why, confidence: f.confidence || 'medium' };
   if (f.claimKey) o.claimKey = f.claimKey;
   if (f.suggestedText) o.suggestedText = f.suggestedText;
   if (f.evidenceUrl) o.evidenceUrl = f.evidenceUrl;
@@ -50,14 +51,17 @@ export function createService({ store, atl }) {
     async checkForAgent(args) {
       const res = await svc.check(args);
       const nonApproved = res.findings.filter((f) => f.verdict !== 'APPROVED');
+      const review = res.needsReview
+        ? ' Sentences with verdict NEEDS_REVIEW are close to a registered claim but not a confident match: do not rewrite them yourself, list them for a person to decide.'
+        : '';
       return {
         status: res.status,
         summary: res.summary,
-        instruction: res.status === 'PASS'
-          ? 'All claims are approved. The copy may be published.'
+        instruction: (res.status === 'PASS'
+          ? 'All recognised claims are approved. The copy may be published.'
           : res.status === 'FIX'
             ? 'Rewrite the listed sentences using suggestedText (approved wording) before publishing. Do not invent new claims.'
-            : 'Do not publish. Remove or replace the BLOCKED sentences; stale or prohibited claims cannot be used.',
+            : 'Do not publish. Remove or replace the BLOCKED sentences; stale or prohibited claims cannot be used.') + review,
         findings: nonApproved.slice(0, MAX_FINDINGS).map(compactFinding),
         approved: res.findings.filter((f) => f.verdict === 'APPROVED').map((f) => f.claimKey),
         truncated: nonApproved.length > MAX_FINDINGS,
@@ -131,7 +135,7 @@ export function createService({ store, atl }) {
       return out;
     },
 
-    async propose({ text, evidenceUrl, category, channels, rationale, actor }) {
+    async propose({ text, evidenceUrl, category, channels, rationale, actor, requestApproval }) {
       const canonical = String(text || '').trim();
       if (!canonical) throw new Error('text is required');
       const near = await svc.lookup({ query: canonical, limit: 3 });
@@ -149,7 +153,11 @@ export function createService({ store, atl }) {
       if (claim.key === 'queued') {
         return { created: true, claimKey: null, status: 'queued', message: 'Proposal queued. It will appear as a draft in the ProofLedger register in Jira within 5 minutes; a reviewer must approve it before it can be used.' };
       }
-      return { created: true, claimKey: claim.key, status: 'draft', message: `Proposed as ${claim.key}. A reviewer must approve it before it can be used.` };
+      if (requestApproval && hasEvidence(claim.evidence)) {
+        await svc.requestApproval(claim.key, { actor, note: rationale || 'Proposed from a copy check' });
+        return { created: true, claimKey: claim.key, status: 'pending', message: `Proposed as ${claim.key} and sent to an approver.` };
+      }
+      return { created: true, claimKey: claim.key, status: 'draft', message: `Proposed as ${claim.key}. Add evidence, then ask an approver.` };
     },
 
     async recordPublication({ text, channel, url, title, actor }) {
@@ -185,13 +193,106 @@ export function createService({ store, atl }) {
       return { page: { id: page.id, title: page.title, version: page.version }, created, skipped };
     },
 
-    async approve(key, { approver, actor } = {}) {
+    // ---------- Approval workflow ----------
+    // draft -> pending (someone asks for approval) -> approved (an approver signs off on the exact
+    // wording and evidence) or back to draft (rejected with a reason). Every step lands in the audit log.
+
+    async requestApproval(key, { actor, note } = {}) {
       const c = await store.getClaim(key);
       if (!c) throw new Error(`No claim ${key}`);
+      if (c.status === 'approved') throw new Error(`${c.key} is already approved`);
+      if (c.status === 'retired') throw new Error(`${c.key} is retired`);
+      const prev = c.status;
+      c.status = 'pending';
+      c.approvalRequest = { by: actor || null, at: new Date().toISOString(), note: note || null, from: prev };
+      return store.saveClaim(c, actor, 'approval:requested', { from: prev, note: note || null });
+    },
+
+    async approve(key, { approver, actor, note } = {}) {
+      const c = await store.getClaim(key);
+      if (!c) throw new Error(`No claim ${key}`);
+      if (!hasEvidence(c.evidence)) {
+        throw new Error(`Pin evidence to ${c.key} before approving it: a quote on a Confluence page, a Jira release or a link.`);
+      }
+      const settings = await store.getSettings();
+      if (settings.separationOfDuties !== false && actor) {
+        const requester = c.approvalRequest && c.approvalRequest.by;
+        if (actor === requester || actor === c.createdBy) {
+          throw new Error(`${c.key} needs a second person: whoever drafted or requested a claim cannot approve it.`);
+        }
+      }
+      const prev = c.status;
+      const record = {
+        by: actor || null,
+        name: approver || null,
+        at: new Date().toISOString(),
+        note: note || null,
+        wording: c.canonical,
+        evidence: evidenceSnapshot(c.evidence),
+        replaced: prev === 'stale' && c.evidence ? c.evidence.staleReason || null : null,
+      };
       c.approver = approver || c.approver || actor || null;
       c.status = 'approved';
+      c.approval = record;
+      delete c.approvalRequest;
       if (c.evidence) { delete c.evidence.staleReason; delete c.evidence.staleAt; }
-      return store.saveClaim(c, actor, 'status:approved', { approver: c.approver });
+      return store.saveClaim(c, actor, 'status:approved', {
+        from: prev, approver: c.approver, note: record.note, wording: record.wording,
+        evidence: record.evidence, staleReason: record.replaced,
+      });
+    },
+
+    async reject(key, { actor, note } = {}) {
+      const c = await store.getClaim(key);
+      if (!c) throw new Error(`No claim ${key}`);
+      if (!note || !String(note).trim()) throw new Error('Say why the claim is rejected, so the requester can fix it');
+      if (c.status !== 'pending') throw new Error(`${c.key} is not waiting for approval`);
+      c.status = 'draft';
+      c.rejection = { by: actor || null, at: new Date().toISOString(), note: String(note).trim() };
+      delete c.approvalRequest;
+      return store.saveClaim(c, actor, 'approval:rejected', { note: c.rejection.note });
+    },
+
+    // Edits from the UI. Changing what an approved claim lets people say, or what it stands on,
+    // voids the approval: the claim goes back to the approver instead of silently staying approved.
+    async updateClaim(claim, actor) {
+      if (!claim.key) return store.saveClaim({ ...claim, status: claim.status || 'draft' }, actor, 'created');
+      const prev = await store.getClaim(claim.key);
+      if (!prev) throw new Error(`No claim ${claim.key}`);
+      const changed = materialChanges(prev, claim);
+      if (prev.status === 'approved' && changed.length) {
+        const c = { ...prev, ...claim, status: 'pending' };
+        c.approvalRequest = { by: actor || null, at: new Date().toISOString(), note: `Changed after approval: ${changed.join(', ')}`, from: 'approved' };
+        return store.saveClaim(c, actor, 'approval:voided', { changed });
+      }
+      return store.saveClaim({ ...prev, ...claim, status: prev.status }, actor, 'updated', changed.length ? { changed } : {});
+    },
+
+    // Everything that happened to every claim, newest first: the record a regulator or auditor asks for.
+    async auditLog({ claimKey, limit } = {}) {
+      const rows = claimKey ? await store.events(String(claimKey).toUpperCase()) : await store.allEvents();
+      return rows
+        .sort(newestFirst)
+        .slice(0, Number(limit) || 500)
+        .map((e) => ({ at: e.at, claimKey: e.claimKey, type: e.type, actor: e.actor || 'system', detail: describeEvent(e) }));
+    },
+
+    // Freeze the audit log as a Confluence page, so it can be shared without access to the app.
+    async exportAudit(actor) {
+      const space = await atl.firstSpace();
+      if (!space) throw new Error('No Confluence space found for the audit export');
+      const rows = await svc.auditLog({ limit: 1000 });
+      const at = new Date().toISOString();
+      const title = `ProofLedger audit log ${at.slice(0, 16).replace('T', ' ')} UTC`;
+      const body = [
+        `<p>Exported from ProofLedger on ${escapeHtml(at)}. ${rows.length} event(s), newest first. This page is a frozen copy: the live log is in Jira, ProofLedger, Audit.</p>`,
+        '<table><tbody><tr><th>When (UTC)</th><th>Claim</th><th>Event</th><th>By</th><th>Detail</th></tr>',
+        ...rows.map((r) => `<tr><td>${escapeHtml(r.at.slice(0, 19).replace('T', ' '))}</td><td>${escapeHtml(r.claimKey)}</td><td>${escapeHtml(r.type)}</td><td>${userCell(r.actor)}</td><td>${escapeHtml(r.detail)}</td></tr>`),
+        '</tbody></table>',
+      ].join('');
+      const page = await atl.createPage({ spaceId: space.id, title, body });
+      await store.logEvent('AUDIT', 'audit:exported', { pageId: String(page.id), events: rows.length }, actor);
+      return { page: { id: String(page.id), title, url: page.url || null }, events: rows.length };
     },
 
     // Demo: create a Confluence "facts" page and pin the matching demo claims to its sentences.
@@ -257,6 +358,73 @@ export function extractCandidates(html) {
     if (findRiskTerms(s.text).length) out.push({ canonical: s.text.replace(/[.!]+$/, ''), quote: s.text });
   }
   return out.slice(0, 50);
+}
+
+function hasEvidence(e) {
+  return !!(e && (e.quote || e.jiraVersion || e.url));
+}
+
+function evidenceSnapshot(e) {
+  if (!e) return null;
+  const o = {};
+  for (const k of ['label', 'pageId', 'version', 'quote', 'jiraVersion', 'url']) if (e[k] !== undefined && e[k] !== null) o[k] = e[k];
+  return o;
+}
+
+// Fields whose change alters what people may say or what the claim rests on.
+const MATERIAL = {
+  canonical: 'approved wording', aliases: 'allowed variants', numbers: 'numbers', channels: 'channels',
+  requiredQualifier: 'required qualifier', expiresAt: 'expiry',
+};
+const MATERIAL_EVIDENCE = { quote: 'pinned quote', pageId: 'evidence page', jiraVersion: 'evidence release', url: 'evidence link' };
+
+export function materialChanges(prev, next) {
+  const out = [];
+  const norm = (v) => JSON.stringify(v === undefined || v === '' ? null : v);
+  for (const [k, label] of Object.entries(MATERIAL)) {
+    if (k in next && norm(prev[k]) !== norm(next[k])) {
+      // Narrowing is not a risk: removing channels or moving expiry earlier needs no new approval.
+      if (k === 'channels' && (next.channels || []).length && (!(prev.channels || []).length || next.channels.every((c) => prev.channels.includes(c)))) continue;
+      if (k === 'expiresAt' && next.expiresAt && prev.expiresAt && next.expiresAt < prev.expiresAt) continue;
+      out.push(label);
+    }
+  }
+  const pe = prev.evidence || {};
+  const ne = next.evidence || {};
+  for (const [k, label] of Object.entries(MATERIAL_EVIDENCE)) {
+    if ('evidence' in next && norm(pe[k]) !== norm(ne[k])) out.push(label);
+  }
+  return out;
+}
+
+function describeEvent(e) {
+  const d = e.data || {};
+  switch (e.type) {
+    case 'status:approved':
+      return [`Approved${d.approver ? ` by ${d.approver}` : ''}${d.from && d.from !== 'pending' ? ` (was ${d.from})` : ''}.`,
+        d.wording ? `Wording: "${d.wording}".` : '',
+        d.evidence ? `Evidence: ${[d.evidence.label, d.evidence.version ? `v${d.evidence.version}` : null, d.evidence.quote ? `"${d.evidence.quote}"` : null, d.evidence.jiraVersion ? `release ${d.evidence.jiraVersion}` : null].filter(Boolean).join(', ')}.` : '',
+        d.staleReason ? `Re-approved after: ${d.staleReason}.` : '',
+        d.note ? `Note: ${d.note}` : ''].filter(Boolean).join(' ');
+    case 'approval:requested': return `Sent for approval${d.note ? `: ${d.note}` : ''}.`;
+    case 'approval:rejected': return `Rejected: ${d.note || 'no reason given'}.`;
+    case 'approval:voided': return `Approval voided because ${(d.changed || []).join(', ')} changed. Back with the approver.`;
+    case 'audit:exported': return `Audit log exported to Confluence page ${d.pageId} (${d.events} events).`;
+    default: {
+      if (e.type.startsWith('status:')) return `Status ${d.from ? `${d.from} -> ` : ''}${e.type.slice(7)}${d.reason ? `: ${d.reason}` : ''}.`;
+      const parts = Object.entries(d).filter(([, v]) => v !== null && v !== undefined && typeof v !== 'object').map(([k, v]) => `${k}: ${v}`);
+      if (d.changed) parts.push(`changed: ${d.changed.join(', ')}`);
+      return parts.join(', ');
+    }
+  }
+}
+
+function userCell(actor) {
+  // Atlassian account IDs render as a user mention; anything else (system, seed) as text.
+  if (actor && /^[\w:-]{20,}$/.test(actor)) {
+    return `<ac:link><ri:user ri:account-id="${escapeHtml(actor)}" /></ac:link>`;
+  }
+  return escapeHtml(actor || 'system');
 }
 
 function escapeHtml(t) {
