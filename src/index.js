@@ -153,6 +153,10 @@ rw('seedEvidencePage', async (p, c, { svc }) => svc.seedEvidencePage(actorOf(c))
 rw('resetDemo', async (p, c, { store, svc }) => {
   const actor = actorOf(c) || 'demo';
   await store.seed(LUMORA_CLAIMS, actor);
+  // Claims added while trying the app (proposals, imports) go, so the demo starts from the same 25.
+  const keep = new Set(LUMORA_CLAIMS.map((x) => x.key));
+  for (const extra of (await store.listClaims()).filter((x) => !keep.has(x.key))) await store.deleteClaim(extra.key);
+  await store.saveSettings({ separationOfDuties: true });
   const cleared = await store.clearUsages();
   const evidence = await svc.seedEvidencePage(actor, { restore: true });
   const pub = await svc.recordPublication({

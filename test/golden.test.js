@@ -274,6 +274,10 @@ describe('document level', () => {
     expect(res.findings.map((f) => f.confidence)).toEqual(['high', 'high', 'medium']);
   });
 
+  it('no far-off replacement for an unrelated claim', () => {
+    expect(first('Lumora Pay is FedRAMP authorized.').suggestedText).toBeNull();
+  });
+
   it('a clean pass does not claim completeness', () => {
     expect(run('We love our customers.').summary).toMatch(/a person still owns the final read/);
   });

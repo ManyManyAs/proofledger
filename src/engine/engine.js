@@ -332,11 +332,13 @@ export function checkCopy(text, claims, opts = {}) {
         });
       }
       const near = nearestClaims(seg.text, register, 2);
+      // Offer a replacement only when it is about the same thing; a far-off claim is noise.
+      const closeEnough = near.length && scoreMatch(seg.text, near[0]) >= REVIEW_THRESHOLD;
       return buildFinding({ ...base, verdict: 'UNREGISTERED' }, null, {
         why: seg.risks.length
           ? `Contains ${seg.risks.map((r) => `"${r.match}"`).slice(0, 3).join(', ')} (${unique(seg.risks.map((r) => r.category)).join(', ')}) with no approved claim behind it.`
           : 'Looks like a factual claim but nothing in the register supports it.',
-        suggestedText: near.length ? near[0].canonical : null,
+        suggestedText: closeEnough ? near[0].canonical : null,
         nearest: near.map((c) => c.key),
         categories: unique(seg.risks.map((r) => r.category)),
         confidence: seg.risks.length || seg.extracted ? 'medium' : 'low',
