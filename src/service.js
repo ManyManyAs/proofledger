@@ -2,7 +2,7 @@
 import { checkCopy, lookupClaim } from './engine/engine.js';
 import { findRiskTerms } from './engine/lexicon.js';
 import { splitSentences } from './engine/normalize.js';
-import { htmlToText } from './cascade.js';
+import { htmlToText, quoteStillPresent } from './cascade.js';
 import { newestFirst } from './store/store.js';
 
 const MAX_FINDINGS = 25;
@@ -43,7 +43,12 @@ export function createService({ store, atl }) {
         now,
         extraTerms: settings.customTerms || [],
       });
-      if (settings.blockOnUnregistered && res.status === 'FIX' && res.counts.UNREGISTERED) res.status = 'BLOCKED';
+      if (settings.blockOnUnregistered && res.counts.UNREGISTERED) {
+        // The findings carry the raised status too, so the gate and recordPublication can list them.
+        for (const f of res.findings) if (f.verdict === 'UNREGISTERED') f.status = 'BLOCKED';
+        if (res.status !== 'BLOCKED') res.summary = res.summary.replace(/^FIX:/, 'BLOCKED:');
+        res.status = 'BLOCKED';
+      }
       return res;
     },
 
@@ -71,23 +76,46 @@ export function createService({ store, atl }) {
     // Deterministic rewrite: swap flagged sentences for approved wording, drop blocked ones.
     async fixCopy(args) {
       const res = await svc.check(args);
-      const text = String(args.text || '');
-      const edits = res.findings
-        .filter((f) => f.verdict !== 'APPROVED' && f.start !== null && f.start !== undefined)
-        .sort((a, b) => b.start - a.start);
-      let out = text;
+      const claims = await register();
+      const nowMs = (args.now ? new Date(args.now) : new Date()).getTime();
+      // Only offer wording from claims that may be used today.
+      const usable = (key) => {
+        const c = key && claims.find((x) => x.key === key);
+        return !!c && c.status === 'approved' && !(c.expiresAt && new Date(c.expiresAt).getTime() <= nowMs);
+      };
+      let out = String(args.text || '');
       const changes = [];
-      for (const f of edits) {
-        let replacement = null;
-        if (['STALE', 'EXPIRED'].includes(f.verdict)) replacement = '';
-        else if (f.suggestedText && f.verdict !== 'UNREGISTERED') replacement = sentenceCase(f.suggestedText, f.text);
-        else if (f.verdict === 'UNREGISTERED') replacement = '';
-        if (replacement === null) continue;
-        out = out.slice(0, f.start) + replacement + out.slice(f.end);
-        changes.push({ verdict: f.verdict, from: f.text, to: replacement || '(removed)', claimKey: f.claimKey });
+      const apply = (findings, pick) => {
+        const edits = findings
+          .filter((f) => f.start !== null && f.start !== undefined)
+          .sort((a, b) => b.start - a.start);
+        let lastStart = Infinity;
+        for (const f of edits) {
+          if (f.end > lastStart) continue; // overlaps an edit already made
+          const replacement = pick(f);
+          if (replacement === null) continue;
+          out = spliceClean(out, f.start, f.end, replacement);
+          lastStart = f.start;
+          changes.push({ verdict: f.verdict, from: f.text, to: replacement || '(removed)', claimKey: f.claimKey });
+        }
+      };
+      apply(res.findings.filter((f) => f.verdict !== 'APPROVED'), (f) => {
+        if (['STALE', 'EXPIRED', 'UNREGISTERED'].includes(f.verdict)) return '';
+        if (f.suggestedText) return usable(f.claimKey) ? f.suggestedText : '';
+        if (f.verdict === 'PROHIBITED') return '';
+        return null; // NEEDS_REVIEW and friends without approved wording: a person decides
+      });
+      out = tidy(out);
+      let after = await svc.check({ ...args, text: out });
+      if (after.status === 'BLOCKED') {
+        // One more pass: drop whatever is still blocked rather than hand back copy that cannot ship.
+        const firstPass = changes.length;
+        apply(after.findings.filter((f) => f.status === 'BLOCKED'), () => '');
+        if (changes.length > firstPass) {
+          out = tidy(out);
+          after = await svc.check({ ...args, text: out });
+        }
       }
-      out = out.replace(/[ \t]{2,}/g, ' ').replace(/\s+\n/g, '\n').trim();
-      const after = await svc.check({ ...args, text: out });
       return { text: out, changes: changes.reverse(), statusBefore: res.status, statusAfter: after.status };
     },
 
@@ -109,7 +137,8 @@ export function createService({ store, atl }) {
     },
 
     async listClaims({ status, category } = {}) {
-      const claims = await store.listClaims({ status: status || undefined, category: category || undefined });
+      const norm = (v) => (v ? String(v).trim().toLowerCase() : undefined);
+      const claims = await store.listClaims({ status: norm(status), category: norm(category) });
       return claims.map((c) => ({
         claimKey: c.key, canonical: c.canonical, status: c.status, category: c.category,
         channels: c.channels && c.channels.length ? c.channels : ['any'], expiresAt: c.expiresAt || null,
@@ -208,7 +237,7 @@ export function createService({ store, atl }) {
       return store.saveClaim(c, actor, 'approval:requested', { from: prev, note: note || null });
     },
 
-    async approve(key, { approver, actor, note } = {}) {
+    async approve(key, { approver, actor, note, expiresAt, now } = {}) {
       const c = await store.getClaim(key);
       if (!c) throw new Error(`No claim ${key}`);
       if (!hasEvidence(c.evidence)) {
@@ -221,6 +250,30 @@ export function createService({ store, atl }) {
           throw new Error(`${c.key} needs a second person: whoever drafted or requested a claim cannot approve it.`);
         }
       }
+      // An expired claim needs a new expiry, otherwise approving it would leave it expired.
+      const nowMs = (now ? new Date(now) : new Date()).getTime();
+      const newExpiry = expiresAt ? normalizeDate(expiresAt) : null;
+      if (expiresAt && !newExpiry) throw new Error(`"${expiresAt}" is not a valid expiry date`);
+      if (newExpiry && new Date(newExpiry).getTime() <= nowMs) throw new Error('The new expiry date must be in the future');
+      const lapsed = c.status === 'expired' || (c.expiresAt && new Date(c.expiresAt).getTime() <= nowMs);
+      if (lapsed && !newExpiry) throw new Error(`${c.key} has expired. Set a new expiry before re-approving it.`);
+      // A pinned Confluence quote must still be on the page: the approver signs off on evidence that exists.
+      const ev = c.evidence;
+      if (ev && ev.pageId && ev.quote && atl && atl.getPage) {
+        let page;
+        try {
+          page = await atl.getPage(ev.pageId);
+        } catch (e) {
+          throw new Error(`Could not read evidence page ${ev.pageId}: ${e.message || e}`);
+        }
+        if (!page || !quoteStillPresent(ev.quote, htmlToText(page.body))) {
+          throw new Error('Pinned quote is no longer on the page: edit the quote or restore the page.');
+        }
+        if (page.version) ev.version = page.version;
+        // Let the evidence sweep re-check this page from now on.
+        if (store.backend && store.backend.delete) await store.backend.delete('meta', `pagever:${ev.pageId}`);
+      }
+      if (newExpiry) c.expiresAt = newExpiry;
       const prev = c.status;
       const record = {
         by: actor || null,
@@ -238,7 +291,7 @@ export function createService({ store, atl }) {
       if (c.evidence) { delete c.evidence.staleReason; delete c.evidence.staleAt; }
       return store.saveClaim(c, actor, 'status:approved', {
         from: prev, approver: c.approver, note: record.note, wording: record.wording,
-        evidence: record.evidence, staleReason: record.replaced,
+        evidence: record.evidence, staleReason: record.replaced, expiresAt: newExpiry,
       });
     },
 
@@ -255,7 +308,8 @@ export function createService({ store, atl }) {
 
     // Edits from the UI. Changing what an approved claim lets people say, or what it stands on,
     // voids the approval: the claim goes back to the approver instead of silently staying approved.
-    async updateClaim(claim, actor) {
+    async updateClaim(input, actor) {
+      const claim = withCleanPageId(input);
       if (!claim.key) return store.saveClaim({ ...claim, status: claim.status || 'draft' }, actor, 'created');
       const prev = await store.getClaim(claim.key);
       if (!prev) throw new Error(`No claim ${claim.key}`);
@@ -283,14 +337,22 @@ export function createService({ store, atl }) {
       if (!space) throw new Error('No Confluence space found for the audit export');
       const rows = await svc.auditLog({ limit: 1000 });
       const at = new Date().toISOString();
-      const title = `ProofLedger audit log ${at.slice(0, 16).replace('T', ' ')} UTC`;
+      let title = `ProofLedger audit log ${at.slice(0, 19).replace('T', ' ')} UTC`;
       const body = [
         `<p>Exported from ProofLedger on ${escapeHtml(at)}. ${rows.length} event(s), newest first. This page is a frozen copy: the live log is in Jira, ProofLedger, Audit.</p>`,
         '<table><tbody><tr><th>When (UTC)</th><th>Claim</th><th>Event</th><th>By</th><th>Detail</th></tr>',
         ...rows.map((r) => `<tr><td>${escapeHtml(r.at.slice(0, 19).replace('T', ' '))}</td><td>${escapeHtml(r.claimKey)}</td><td>${escapeHtml(r.type)}</td><td>${userCell(r.actor)}</td><td>${escapeHtml(r.detail)}</td></tr>`),
         '</tbody></table>',
       ].join('');
-      const page = await atl.createPage({ spaceId: space.id, title, body });
+      let page;
+      try {
+        page = await atl.createPage({ spaceId: space.id, title, body });
+      } catch (e) {
+        // Confluence answers 400 when a page with this title already exists in the space.
+        if (e.status !== 400) throw e;
+        title = `${title} (2)`;
+        page = await atl.createPage({ spaceId: space.id, title, body });
+      }
       await store.logEvent('AUDIT', 'audit:exported', { pageId: String(page.id), events: rows.length }, actor);
       return { page: { id: String(page.id), title, url: page.url || null }, events: rows.length };
     },
@@ -360,6 +422,28 @@ export function extractCandidates(html) {
   return out.slice(0, 50);
 }
 
+// Accept a date (YYYY-MM-DD, as a date picker sends it) or a full timestamp; return ISO or null.
+export function normalizeDate(v) {
+  const s = String(v || '').trim();
+  const d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s}T00:00:00Z` : s);
+  return Number.isNaN(d.getTime()) ? null : d.toISOString().replace('.000Z', 'Z');
+}
+
+// People paste a page URL where the page id belongs: keep the id only.
+export function cleanPageId(v) {
+  if (v === undefined || v === null || v === '') return v;
+  const s = String(v).trim();
+  const m = /\/pages\/(?:edit-v2\/)?(\d+)/.exec(s) || /[?&]pageId=(\d+)/.exec(s);
+  if (m) return m[1];
+  const digits = s.replace(/\D/g, '');
+  return digits || null;
+}
+
+function withCleanPageId(claim) {
+  if (!claim || !claim.evidence || !claim.evidence.pageId) return claim;
+  return { ...claim, evidence: { ...claim.evidence, pageId: cleanPageId(claim.evidence.pageId) } };
+}
+
 function hasEvidence(e) {
   return !!(e && (e.quote || e.jiraVersion || e.url));
 }
@@ -405,6 +489,7 @@ function describeEvent(e) {
         d.wording ? `Wording: "${d.wording}".` : '',
         d.evidence ? `Evidence: ${[d.evidence.label, d.evidence.version ? `v${d.evidence.version}` : null, d.evidence.quote ? `"${d.evidence.quote}"` : null, d.evidence.jiraVersion ? `release ${d.evidence.jiraVersion}` : null].filter(Boolean).join(', ')}.` : '',
         d.staleReason ? `Re-approved after: ${d.staleReason}.` : '',
+        d.expiresAt ? `New expiry: ${String(d.expiresAt).slice(0, 10)}.` : '',
         d.note ? `Note: ${d.note}` : ''].filter(Boolean).join(' ');
     case 'approval:requested': return `Sent for approval${d.note ? `: ${d.note}` : ''}.`;
     case 'approval:rejected': return `Rejected: ${d.note || 'no reason given'}.`;
@@ -431,8 +516,52 @@ function escapeHtml(t) {
   return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function sentenceCase(suggested, original) {
-  let s = String(suggested).trim();
-  if (!/[.!?]$/.test(s) && /[.!?]$/.test(String(original).trim())) s += String(original).trim().slice(-1);
-  return s;
+// Replace text[start..end) and repair what is left around it: casing of approved wording that lands
+// mid-sentence, and connectors (", and", ";") left dangling by a removed clause.
+export function spliceClean(text, start, end, replacement) {
+  let before = text.slice(0, start);
+  let after = text.slice(end);
+  const original = text.slice(start, end);
+  const atSentenceStart = !before.trim() || /[.!?:]\s*$|\n\s*$/.test(before);
+  if (replacement) {
+    let r = String(replacement).trim();
+    if (!/[.!?]$/.test(r) && /[.!?]$/.test(original.trim())) r += original.trim().slice(-1);
+    if (!atSentenceStart) r = lowerFirst(r, text);
+    return before + r + after;
+  }
+  const CONNECTOR_END = /(?:\s*,\s*(?:and|while|plus|but|with)?|\s*;|\s+(?:and|with|plus))\s*$/i;
+  const CONNECTOR_START = /^\s*(?:,\s*(?:and|while|plus|but|with)\s+|;\s*|(?:and|with|plus)\s+)/i;
+  if (/^\s*(?:[.!?]|$)/.test(after) && CONNECTOR_END.test(before) && !atSentenceStart) {
+    // "X, and [removed]." -> "X."
+    before = before.replace(CONNECTOR_END, '');
+    const term = /([.!?])\s*$/.exec(original);
+    if (term && !/^\s*[.!?]/.test(after)) before += term[1];
+  } else if (atSentenceStart && CONNECTOR_START.test(after)) {
+    // "[removed], and Y." -> "Y."
+    after = after.replace(CONNECTOR_START, '');
+    after = after.replace(/^([a-z])/, (m) => m.toUpperCase());
+  } else if (atSentenceStart && /^\s*[.!?]/.test(after)) {
+    after = after.replace(/^\s*[.!?]+/, '');
+  }
+  return before + after;
+}
+
+function lowerFirst(s, context) {
+  const m = /^([A-Z][a-z]+)(\s+\S+)?/.exec(s);
+  if (!m) return s;
+  const [, word, next] = m;
+  const common = /^(?:The|A|An|We|Our|All|Every|Each|Customer|Customers|Instant|Your|This|Its)$/;
+  // Keep proper nouns: "Lumora Pay", or a word the copy itself capitalises mid-sentence.
+  if (!common.test(word) && next && /^\s+[A-Z]/.test(next)) return s;
+  if (new RegExp(`[a-z,;]\\s+${word}\\b`).test(`${context} ${s}`)) return s;
+  return word.toLowerCase() + s.slice(word.length);
+}
+
+function tidy(t) {
+  return t
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+([.,;!?])/g, '$1')
+    .replace(/([.!?])\s+\.(?=\s|$)/g, '$1')
+    .replace(/\s+\n/g, '\n')
+    .trim();
 }

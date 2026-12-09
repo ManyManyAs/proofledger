@@ -5,7 +5,7 @@ import * as ResolverModule from '@forge/resolver';
 // whole module object, so unwrap it explicitly.
 const Resolver = (ResolverModule.default && ResolverModule.default.default) || ResolverModule.default || ResolverModule;
 import { createStore, createKvsBackend } from './store/store.js';
-import { createService } from './service.js';
+import { createService, cleanPageId } from './service.js';
 import { createCascade } from './cascade.js';
 import { createAtlassian, adfToText } from './atlassian.js';
 import { LUMORA_CLAIMS } from './demo/lumora.js';
@@ -126,19 +126,27 @@ const rw = (name, fn) => r(name, async (p, c, ctx) => {
 r('getRegister', async (p, c, { store }) => ({ claims: await store.listClaims(), settings: await store.getSettings() }));
 r('getClaim', async (p, c, { svc }) => ({ ...(await svc.getClaim(p.key)), me: actorOf(c) }));
 rw('saveClaim', async (p, c, { svc }) => svc.updateClaim(p.claim, actorOf(c)));
-rw('approveClaim', async (p, c, { svc }) => svc.approve(p.key, { approver: p.approver, note: p.note, actor: actorOf(c) }));
+rw('approveClaim', async (p, c, { svc }) => svc.approve(p.key, { approver: p.approver, note: p.note, expiresAt: p.expiresAt || undefined, actor: actorOf(c) }));
 rw('requestApproval', async (p, c, { svc }) => svc.requestApproval(p.key, { note: p.note, actor: actorOf(c) }));
 rw('rejectClaim', async (p, c, { svc }) => svc.reject(p.key, { note: p.note, actor: actorOf(c) }));
 rw('proposeClaim', async (p, c, { svc }) => svc.propose({ text: p.text, evidenceUrl: p.evidenceUrl, rationale: p.rationale, actor: actorOf(c), requestApproval: true }));
 r('getAudit', async (p, c, { svc }) => ({ events: await svc.auditLog({ claimKey: p.claimKey, limit: p.limit }), me: actorOf(c) }));
 r('exportAudit', async (p, c, { svc }) => svc.exportAudit(actorOf(c)));
-rw('setStatus', async (p, c, { store }) => store.setStatus(p.key, p.status, p.reason, actorOf(c)));
 rw('retireClaim', async (p, c, { store }) => store.setStatus(p.key, 'retired', p.reason || 'retired', actorOf(c)));
 r('check', async (p, c, { svc }) => svc.check({ text: p.text, channel: p.channel }));
 r('fix', async (p, c, { svc }) => svc.fixCopy({ text: p.text, channel: p.channel }));
 r('recordPublication', async (p, c, { svc }) => svc.recordPublication({ ...p, actor: actorOf(c) }));
 r('getRecall', async (p, c, { svc }) => ({ items: await svc.recallBoard() }));
-rw('recheckEvidence', async (p, c, { cascade }) => cascade.onPageUpdated(p.pageId));
+rw('recheckEvidence', async (p, c, { cascade }) => {
+  const pageId = cleanPageId(p.pageId);
+  if (!pageId) return { error: 'Give the evidence page id or URL to re-check.' };
+  if (!cascade) return { error: 'Evidence can only be re-checked from the ProofLedger app in Jira.' };
+  try {
+    return await cascade.onPageUpdated(pageId);
+  } catch (e) {
+    return { error: `Could not re-check evidence page ${pageId}: ${e.message || e}` };
+  }
+});
 r('syncRegister', async () => syncSnapshot({ force: true }));
 r('getSettings', async (p, c, { store, atl }) => ({ settings: await store.getSettings(), projects: await atl.listProjects().catch(() => []) }));
 rw('saveSettings', async (p, c, { store }) => store.saveSettings(p.settings));
@@ -194,8 +202,13 @@ export async function onPageUpdated(event) {
 export async function evidenceSweep() {
   const { cascade, store, atl } = await local();
   if (!(await store.listClaims()).length) return; // not the register's home installation
-  const res = await cascade.evidenceSweep();
-  if (res.length) console.log(`evidence sweep: ${JSON.stringify(res)}`);
+  // A failing evidence check must not stop the outbox and the Confluence mirror below.
+  try {
+    const res = await cascade.evidenceSweep();
+    if (res.length) console.log(`evidence sweep: ${JSON.stringify(res)}`);
+  } catch (e) {
+    console.warn(`evidence sweep failed: ${e.message}`);
+  }
   try {
     const pageId = await findRegisterPage(atl);
     if (pageId) {

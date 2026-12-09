@@ -82,4 +82,29 @@ describe('register snapshot bridge', () => {
     expect((await jiraStore.usages('CLM-1')).length).toBe(1);
     expect(await drainOutbox(conf, pageId)).toEqual([]);
   });
+
+  it('retired claims and number rules reach the Confluence side, so verdicts match', async () => {
+    await jiraStore.setStatus('CLM-8', 'retired', 'SLA withdrawn', 'me');
+    await publishSnapshot({ atl: conf, store: jiraStore, memo });
+    const snap = await readSnapshot(conf);
+    expect(snap.claims.find((c) => c.key === 'CLM-8').status).toBe('retired');
+    expect(snap.claims.find((c) => c.key === 'CLM-9').numbers).toEqual(LUMORA_CLAIMS.find((c) => c.key === 'CLM-9').numbers);
+    expect(conf.pages.get(snap.pageId).body).not.toMatch(/CLM-8/);
+    const remote = createService({ store: createSnapshotStore(snap, { atl: conf }), atl: conf });
+    const home = createService({ store: jiraStore, atl: conf });
+    for (const text of ['The Lumora Pay API has a 99.95% uptime SLA.', 'Instant payouts arrive in under 10 minutes for supported banks.']) {
+      const a = await remote.check({ text, now: DEMO_NOW });
+      const b = await home.check({ text, now: DEMO_NOW });
+      expect(a.status).toBe(b.status);
+      expect(a.findings.map((f) => f.verdict)).toEqual(b.findings.map((f) => f.verdict));
+    }
+    expect((await remote.check({ text: 'The Lumora Pay API has a 99.95% uptime SLA.', now: DEMO_NOW })).status).toBe('BLOCKED');
+  });
+
+  it('snapshot store accepts any case in keys and filters', async () => {
+    await publishSnapshot({ atl: conf, store: jiraStore, memo });
+    const st = createSnapshotStore(await readSnapshot(conf));
+    expect((await st.getClaim('clm-1')).key).toBe('CLM-1');
+    expect((await st.listClaims({ status: 'STALE' })).map((c) => c.key)).toEqual(['CLM-4', 'CLM-13']);
+  });
 });
