@@ -6,6 +6,7 @@ import { htmlToText, quoteStillPresent, macroClaimKeys, macroFinding } from './c
 import { newestFirst } from './store/store.js';
 import { REGISTER_TITLE } from './snapshot.js';
 import { findBlastRadius } from './blast.js';
+import { evidenceSuggestion } from './evidence-diff.js';
 
 const MAX_FINDINGS = 25;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -163,6 +164,7 @@ export function createService({ store, atl }) {
           reason: (c.evidence && c.evidence.staleReason) || (c.status === 'expired' ? `expired ${String(c.expiresAt || '').slice(0, 10)}` : null),
           since: (c.evidence && c.evidence.staleAt) || c.updatedAt,
           usages, recallIssue: recall ? recall.data.issueKey : null,
+          evidenceQuote: (c.evidence && c.evidence.pageId && c.evidence.quote) || null,
         });
       }
       return out;
@@ -242,7 +244,8 @@ export function createService({ store, atl }) {
     // draft -> pending (someone asks for approval) -> approved (an approver signs off on the exact
     // wording and evidence) or back to draft (rejected with a reason). Every step lands in the audit log.
 
-    async requestApproval(key, { actor, note } = {}) {
+    // staleReason (optional): why the claim went stale before this request, kept for the approval record.
+    async requestApproval(key, { actor, note, staleReason } = {}) {
       const c = await store.getClaim(key);
       if (!c) throw new Error(`No claim ${key}`);
       if (c.status === 'approved') throw new Error(`${c.key} is already approved`);
@@ -250,6 +253,7 @@ export function createService({ store, atl }) {
       const prev = c.status;
       c.status = 'pending';
       c.approvalRequest = { by: actor || null, at: new Date().toISOString(), note: note || null, from: prev };
+      if (staleReason) c.approvalRequest.staleReason = staleReason;
       return store.saveClaim(c, actor, 'approval:requested', { from: prev, note: note || null });
     },
 
@@ -298,13 +302,14 @@ export function createService({ store, atl }) {
         note: note || null,
         wording: c.canonical,
         evidence: evidenceSnapshot(c.evidence),
-        replaced: prev === 'stale' && c.evidence ? c.evidence.staleReason || null : null,
+        replaced: prev === 'stale' && c.evidence ? c.evidence.staleReason || null
+          : (c.approvalRequest && c.approvalRequest.staleReason) || null,
       };
       c.approver = approver || actor || null;
       c.status = 'approved';
       c.approval = record;
       delete c.approvalRequest;
-      if (c.evidence) { delete c.evidence.staleReason; delete c.evidence.staleAt; }
+      if (c.evidence) { delete c.evidence.staleReason; delete c.evidence.staleAt; delete c.evidence.suggestion; }
       return store.saveClaim(c, actor, 'status:approved', {
         from: prev, approver: c.approver, note: record.note, wording: record.wording,
         evidence: record.evidence, staleReason: record.replaced, expiresAt: newExpiry,
@@ -330,12 +335,95 @@ export function createService({ store, atl }) {
       const prev = await store.getClaim(claim.key);
       if (!prev) throw new Error(`No claim ${claim.key}`);
       const changed = materialChanges(prev, claim);
+      // A suggestion for the old quote means nothing once the quote or page is edited by hand.
+      if (claim.evidence && claim.evidence.suggestion && (changed.includes('pinned quote') || changed.includes('evidence page'))) {
+        claim.evidence = { ...claim.evidence };
+        delete claim.evidence.suggestion;
+      }
       if (prev.status === 'approved' && changed.length) {
         const c = { ...prev, ...claim, status: 'pending' };
         c.approvalRequest = { by: actor || null, at: new Date().toISOString(), note: `Changed after approval: ${changed.join(', ')}`, from: 'approved' };
         return store.saveClaim(c, actor, 'approval:voided', { changed });
       }
       return store.saveClaim({ ...prev, ...claim, status: prev.status }, actor, 'updated', changed.length ? { changed } : {});
+    },
+
+    // ---------- Evidence diff and re-pin ----------
+
+    // For a claim pinned to a Confluence quote: the old quote, the closest sentence on the current
+    // page version (stored by the cascade, or worked out now) and whether a number in it changed.
+    async evidenceDiff(claimKey) {
+      const key = String(claimKey || '').trim().toUpperCase();
+      if (!key) throw new Error('Give a claim key, for example CLM-1.');
+      const claim = await store.getClaim(key);
+      if (!claim) throw new Error(`No claim ${key}`);
+      const ev = claim.evidence || {};
+      const base = {
+        claimKey: claim.key, status: claim.status, oldQuote: ev.quote || null, pageId: ev.pageId ? String(ev.pageId) : null,
+        pageUrl: ev.url || null, suggestion: null, numberChanged: false, numberFrom: null, numberTo: null,
+        quotePresent: null, pageMissing: false,
+      };
+      const done = (suggestion, extra = {}) => ({
+        ...base, ...extra, suggestion: suggestion || null,
+        numberChanged: !!(suggestion && suggestion.numberChanged),
+        numberFrom: (suggestion && suggestion.numberFrom) || null,
+        numberTo: (suggestion && suggestion.numberTo) || null,
+      });
+      if (!ev.pageId || !ev.quote) return base;
+      if (ev.suggestion && ev.suggestion.sentence) return done(ev.suggestion, { quotePresent: false });
+      if (!atl || !atl.getPage) return base;
+      const page = await atl.getPage(String(ev.pageId));
+      if (!page) return { ...base, pageMissing: true };
+      const pageUrl = base.pageUrl || page.url || null;
+      const text = htmlToText(page.body);
+      if (quoteStillPresent(ev.quote, text)) return { ...base, pageUrl, quotePresent: true };
+      const others = (await store.claimsByPage(String(ev.pageId)).catch(() => []))
+        .filter((o) => o.key !== claim.key).map((o) => o.evidence && o.evidence.quote).filter(Boolean);
+      return done(evidenceSuggestion({ quote: ev.quote, text, version: page.version || null, otherQuotes: others }), { pageUrl, quotePresent: false });
+    },
+
+    // Pin the claim to a sentence that is on the evidence page now, and send it to an approver.
+    // Never approves: the person who re-pins is the requester, so the two-person rule applies.
+    async repinEvidence(claimKey, { sentence, actor } = {}) {
+      const key = String(claimKey || '').trim().toUpperCase();
+      const c = await store.getClaim(key);
+      if (!c) throw new Error(`No claim ${key || '(none given)'}`);
+      if (c.status === 'retired') throw new Error(`${c.key} is retired`);
+      const ev = c.evidence || {};
+      if (!ev.pageId) throw new Error(`${c.key} is not pinned to a Confluence page`);
+      const next = String(sentence || '').trim();
+      if (!next) throw new Error('Choose the sentence to pin the claim to');
+      if (!atl || !atl.getPage) throw new Error('Re-pinning only works from ProofLedger in Jira.');
+      const page = await atl.getPage(String(ev.pageId));
+      if (!page) throw new Error(`Evidence page ${ev.pageId} is no longer readable`);
+      if (!quoteStillPresent(next, htmlToText(page.body))) {
+        throw new Error('That sentence is not on the evidence page any more. Re-check the evidence and try again.');
+      }
+      const prevStatus = c.status;
+      const staleReason = ev.staleReason || null;
+      const evidence = { ...ev, quote: next, version: page.version || ev.version || null, url: ev.url || page.url || null };
+      delete evidence.staleReason; delete evidence.staleAt; delete evidence.suggestion;
+      const detail = {
+        pageId: String(ev.pageId), version: evidence.version, from: ev.quote || null, to: next,
+        score: ev.suggestion && ev.suggestion.sentence === next ? ev.suggestion.score : null,
+      };
+      await store.saveClaim({ ...c, evidence }, actor, 'evidence:repinned', detail);
+      // Let the evidence sweep check the page again from the new version on.
+      if (store.backend && store.backend.delete) await store.backend.delete('meta', `pagever:${ev.pageId}`).catch(() => null);
+      const note = `Evidence re-pinned to a new sentence on the page${staleReason ? ` after: ${staleReason}` : ''}`;
+      if (prevStatus === 'approved') {
+        // Same as editing an approved claim's evidence: the approval is void and it goes back to the approver.
+        const fresh = await store.getClaim(c.key);
+        fresh.status = 'pending';
+        fresh.approvalRequest = { by: actor || null, at: new Date().toISOString(), note, from: 'approved', staleReason };
+        return store.saveClaim(fresh, actor, 'approval:voided', { changed: ['pinned quote'] });
+      }
+      if (prevStatus === 'pending') {
+        const fresh = await store.getClaim(c.key);
+        fresh.approvalRequest = { ...(fresh.approvalRequest || {}), by: actor || null, at: new Date().toISOString(), note, staleReason };
+        return store.saveClaim(fresh, actor, 'approval:requested', { from: 'pending', note });
+      }
+      return svc.requestApproval(c.key, { actor, note, staleReason });
     },
 
     // True when ProofLedger itself opened this Jira issue as a recall or renewal task for the claim.
@@ -643,6 +731,7 @@ function describeEvent(e) {
     case 'approval:requested': return `Sent for approval${d.note ? `: ${d.note}` : ''}.`;
     case 'approval:rejected': return `Rejected: ${d.note || 'no reason given'}.`;
     case 'approval:voided': return `Approval voided because ${(d.changed || []).join(', ')} changed. Back with the approver.`;
+    case 'evidence:repinned': return `Evidence re-pinned${d.version ? ` to page version ${d.version}` : ''}. Old quote: "${d.from || ''}". New quote: "${d.to || ''}".`;
     case 'audit:exported': return `Audit log exported to Confluence page ${d.pageId} (${d.events} events).`;
     default: {
       if (e.type.startsWith('status:')) return `Status ${d.from ? `${d.from} -> ` : ''}${e.type.slice(7)}${d.reason ? `: ${d.reason}` : ''}.`;

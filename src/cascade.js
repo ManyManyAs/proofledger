@@ -3,6 +3,7 @@
 
 import { containsNormalized } from './engine/normalize.js';
 import { findBlastRadius, unrecordedCopyLines } from './blast.js';
+import { evidenceSuggestion, suggestionLine } from './evidence-diff.js';
 
 // Named entities Confluence storage format commonly uses. Dashes and curly quotes are folded to
 // plain ASCII so a quote typed on a keyboard still matches the page.
@@ -100,6 +101,9 @@ export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs 
       ? usages.map((u) => `- ${u.title || u.url || 'untitled'} (${u.channel || 'any channel'}${u.url ? `, ${u.url}` : ''})`)
       : ['- No recorded publications. Check other channels manually.'];
     const copies = await possibleCopies(claim, allUsages);
+    // Best effort: a bad suggestion record never stops the recall.
+    let closest = null;
+    try { closest = suggestionLine(claim.evidence && claim.evidence.suggestion); } catch { closest = null; }
     try {
       const issueKey = await atl.createIssue({
         projectKey: settings.recallProjectKey,
@@ -109,6 +113,7 @@ export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs 
           `ProofLedger marked ${claim.key} as ${claim.status === 'expired' ? 'EXPIRED' : 'STALE'}.`,
           `Reason: ${reason}`,
           `Approved wording: ${claim.canonical}`,
+          ...(closest ? [closest] : []),
           '',
           `Published in ${usages.length} ${usages.length === 1 ? "place" : "places"}:`,
           ...lines,
@@ -146,12 +151,23 @@ export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs 
     }
   }
 
-  async function markStale(claim, reason, actor = 'cascade') {
+  async function markStale(claim, reason, actor = 'cascade', evidenceExtra = null) {
     if (claim.status === 'stale') return { claimKey: claim.key, changed: false };
     if (!['approved', 'draft'].includes(claim.status)) return { claimKey: claim.key, changed: false };
-    const updated = await store.setStatus(claim.key, 'stale', reason, actor);
+    const updated = await store.setStatus(claim.key, 'stale', reason, actor, evidenceExtra);
     const recall = await openRecall(updated, reason, actor);
     return { claimKey: claim.key, changed: true, reason, ...recall };
+  }
+
+  // The sentence on the new page version closest to the claim's old quote, or null. Never throws.
+  function closestOnPage(claim, pageClaims, text, version) {
+    try {
+      const otherQuotes = pageClaims.filter((o) => o.key !== claim.key).map((o) => o.evidence && o.evidence.quote).filter(Boolean);
+      return evidenceSuggestion({ quote: claim.evidence.quote, text, version, otherQuotes });
+    } catch (e) {
+      log(`closest sentence failed for ${claim.key}: ${e && e.message}`);
+      return null;
+    }
   }
 
   return {
@@ -171,7 +187,9 @@ export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs 
         if (!page) {
           out.push(await markStale(c, `evidence page ${pageId} is no longer readable`));
         } else if (!quoteStillPresent(quote, text)) {
-          out.push(await markStale(c, `the quoted sentence was removed from "${page.title}" (v${page.version || version || '?'})`));
+          const suggestion = closestOnPage(c, claims, text, page.version || version || null);
+          out.push(await markStale(c, `the quoted sentence was removed from "${page.title}" (v${page.version || version || '?'})`,
+            'cascade', suggestion ? { suggestion } : null));
         } else {
           await store.logEvent(c.key, 'evidence:checked', { pageId, version: page.version || version || null, ok: true }, 'cascade');
           out.push({ claimKey: c.key, changed: false, ok: true });

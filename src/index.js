@@ -233,6 +233,20 @@ rw('recheckEvidence', async (p, c, { cascade }) => {
     return { error: `Could not re-check evidence page ${pageId}: ${e.message || e}` };
   }
 });
+// Evidence diff: the old quote against the closest sentence on the current page version. Read-only.
+r('evidenceDiff', async (p, c, { svc }) => {
+  try {
+    return await svc.evidenceDiff(p.claimKey || p.key);
+  } catch (e) {
+    console.warn(`evidence diff failed: ${e && e.message}`);
+    return { error: `Could not compare the evidence for ${p.claimKey || p.key || 'this claim'}: ${(e && e.message) || e}` };
+  }
+});
+// Re-pin to a sentence on the current page and send the claim for approval. Never approves.
+rw('repinEvidence', async (p, c, { svc, remote }) => {
+  if (remote) return { error: 'Re-pinning only works from ProofLedger in Jira.' };
+  return svc.repinEvidence(p.claimKey || p.key, { sentence: p.sentence, actor: actorOf(c) });
+});
 r('syncRegister', async () => syncSnapshot({ force: true }));
 r('getSettings', async (p, c, { store, atl }) => ({ settings: await store.getSettings(), projects: await atl.listProjects().catch(() => []) }));
 rw('saveSettings', async (p, c, { store, atl }) => {

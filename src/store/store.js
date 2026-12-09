@@ -139,13 +139,19 @@ export function createStore(backend) {
       return c;
     },
 
-    async setStatus(key, status, reason, actor) {
+    // evidenceExtra: fields merged into the evidence when the claim goes stale (the cascade's
+    // closest-sentence suggestion), saved in the same write as the status change.
+    async setStatus(key, status, reason, actor, evidenceExtra = null) {
       const c = await store.getClaim(key);
       if (!c) return null;
       const prev = c.status;
       c.status = status;
-      if (status === 'stale') c.evidence = { ...(c.evidence || {}), staleReason: reason || null, staleAt: nowIso() };
-      if (status === 'approved' && c.evidence) { delete c.evidence.staleReason; delete c.evidence.staleAt; }
+      if (status === 'stale') {
+        c.evidence = { ...(c.evidence || {}), staleReason: reason || null, staleAt: nowIso() };
+        delete c.evidence.suggestion;
+        if (evidenceExtra) Object.assign(c.evidence, evidenceExtra);
+      }
+      if (status === 'approved' && c.evidence) { delete c.evidence.staleReason; delete c.evidence.staleAt; delete c.evidence.suggestion; }
       return store.saveClaim(c, actor, `status:${status}`, { from: prev, to: status, reason: reason || null });
     },
 

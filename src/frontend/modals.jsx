@@ -6,9 +6,10 @@ import {
 } from '@forge/react';
 import { STATUS_APPEARANCE, CHANNELS, card, fmtDate, fmtTime, useMutation, Who } from './shared';
 import {
-  CATEGORIES, CLAIM_GONE, approvalBlock, eventLabel, approverDisplay, claimControls, claimMissing, errorText, isFutureDate, isoFromDate, prettyCategory, proposalPayload, requesterName,
+  CATEGORIES, CLAIM_GONE, approvalBlock, showsEvidenceChange, eventLabel, approverDisplay, claimControls, claimMissing, errorText, isFutureDate, isoFromDate, prettyCategory, proposalPayload, requesterName,
   todayPlus, validateProposal,
 } from './logic';
+import { EvidenceChange } from './evidence-change';
 
 const w200 = xcss({ width: '200px' });
 const w220 = xcss({ width: '220px' });
@@ -124,7 +125,9 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
           <Text>Owner: {c.owner || '-'}</Text>
           <Text>Expires: {fmtDate(c.expiresAt)}</Text>
         </Inline>
-        {c.evidence && c.evidence.staleReason ? <SectionMessage appearance="error" title="Evidence changed"><Text>{c.evidence.staleReason}</Text></SectionMessage> : null}
+        {showsEvidenceChange(c) ? (
+          <EvidenceChange call={call} claimKey={c.key} reason={c.evidence.staleReason} refreshKey={c.updatedAt} onRepinned={async () => { await load(); reload(); }} />
+        ) : c.evidence && c.evidence.staleReason ? <SectionMessage appearance="error" title="Evidence changed"><Text>{c.evidence.staleReason}</Text></SectionMessage> : null}
         <Text><Strong>Evidence:</Strong> {c.evidence ? `${c.evidence.label || ''}${c.evidence.pageId ? ` (page ${c.evidence.pageId})` : ''}${c.evidence.jiraVersion ? ` (release "${c.evidence.jiraVersion}")` : ''}` || '-' : '-'}</Text>
         {c.evidence && c.evidence.quote ? <Text><Strong>Pinned quote:</Strong> "{c.evidence.quote}"</Text> : null}
         {c.evidence && c.evidence.url ? <Link href={c.evidence.url} openNewTab>Open evidence</Link> : null}

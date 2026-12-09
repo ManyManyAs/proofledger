@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Box, Button, DynamicTable, EmptyState, Inline, Link, Lozenge, Pressable, SectionMessage, Spinner, Stack, Text, xcss } from '@forge/react';
 import { STATUS_APPEARANCE, card, fmtDate, fmtTime, openPath } from './shared';
 import { issuePath, timeline, blastRadiusSummary } from './logic';
+import { EvidenceChange } from './evidence-change';
 
 const pressText = xcss({ width: '100%', padding: 'space.0', backgroundColor: 'color.background.neutral.subtle', borderRadius: 'border.radius' });
 
@@ -85,7 +86,8 @@ function UnrecordedCopies({ call, claimKey }) {
 
 export function RecallTab({ call, onOpen, refreshKey }) {
   const [items, setItems] = useState(null);
-  useEffect(() => { call('getRecall', {}).then((r) => setItems((r && r.items) || [])).catch(() => setItems([])); }, [refreshKey]);
+  const [localTick, setLocalTick] = useState(0);
+  useEffect(() => { call('getRecall', {}).then((r) => setItems((r && r.items) || [])).catch(() => setItems([])); }, [refreshKey, localTick]);
   if (!items) return <Spinner />;
   if (!items.length) {
     return <EmptyState header="Nothing to recall" description="When evidence changes (a quoted sentence is edited out of Confluence, a Jira release is un-released) or a claim expires, it shows up here with every place it was published." />;
@@ -102,7 +104,9 @@ export function RecallTab({ call, onOpen, refreshKey }) {
               {it.recallIssue ? <Button spacing="compact" onClick={() => openPath(issuePath(it.recallIssue), it.recallIssue)}>{`Recall task ${it.recallIssue}`}</Button> : <Lozenge>no recall task</Lozenge>}
             </Inline>
             <Pressable xcss={pressText} onClick={() => onOpen(it.claimKey)}><Text weight="semibold">{it.canonical}</Text></Pressable>
-            <Text>{it.reason || 'No reason recorded.'}</Text>
+            {it.status === 'stale' && it.evidenceQuote
+              ? <EvidenceChange call={call} claimKey={it.claimKey} reason={it.reason} refreshKey={refreshKey} onRepinned={() => setLocalTick((n) => n + 1)} />
+              : <Text>{it.reason || 'No reason recorded.'}</Text>}
             <Timeline call={call} claimKey={it.claimKey} refreshKey={refreshKey} />
             <Usages usages={it.usages || []} />
             <UnrecordedCopies call={call} claimKey={it.claimKey} />

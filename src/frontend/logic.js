@@ -282,7 +282,7 @@ export function eventLabel(type) {
   const map = {
     'status:approved': 'approved', 'status:stale': 'stale', 'status:expired': 'expired', 'status:retired': 'retired',
     'approval:requested': 'requested', 'approval:rejected': 'rejected', 'recall:opened': 'recall opened',
-    'evidence:pinned': 'evidence pinned', proposed: 'proposed', imported: 'imported', created: 'created', updated: 'edited',
+    'evidence:pinned': 'evidence pinned', 'evidence:repinned': 'evidence re-pinned', proposed: 'proposed', imported: 'imported', created: 'created', updated: 'edited',
   };
   return map[t] || t.replace(/[:_]/g, ' ');
 }
@@ -338,4 +338,28 @@ export function demoSetupMessage(r) {
   if (!r) return '';
   const page = r.warning ? '' : `, evidence page ready${r.pinned && r.pinned.length ? ` (backs ${r.pinned.join(', ')})` : ''}`;
   return `${r.claims} claims loaded${page}, sample publication recorded${r.demoTask ? `, launch copy task ${r.demoTask} ready for the Claims check panel` : ''}.${r.warning ? ` ${r.warning}` : ''}`;
+}
+
+// "Evidence changed" box for a stale claim pinned to a Confluence quote. Input: the evidenceDiff
+// resolver result. Returns null when there is nothing to show.
+export const REPIN_LABEL = 'Pin to the new sentence and send for approval';
+export const QUOTE_GONE = 'The quoted sentence is gone from the page.';
+export function showsEvidenceChange(claim) {
+  return !!(claim && claim.status === 'stale' && claim.evidence && claim.evidence.pageId && claim.evidence.quote);
+}
+export function evidenceChangeView(diff) {
+  if (!diff || !diff.oldQuote || diff.quotePresent) return null;
+  if (diff.pageMissing) {
+    return { kind: 'page-missing', oldQuote: diff.oldQuote, message: 'The evidence page is gone, or ProofLedger can no longer read it.', canRepin: false };
+  }
+  const s = diff.suggestion;
+  if (!s || !s.sentence) return { kind: 'gone', oldQuote: diff.oldQuote, message: QUOTE_GONE, canRepin: false };
+  let numberLine = null;
+  if (diff.numberChanged && diff.numberFrom && diff.numberTo) numberLine = `The number changed from ${diff.numberFrom} to ${diff.numberTo}.`;
+  else if (diff.numberChanged && diff.numberFrom) numberLine = `The number ${diff.numberFrom} is not in the new sentence.`;
+  return {
+    kind: 'suggestion', oldQuote: diff.oldQuote, sentence: s.sentence, version: s.version || null,
+    numberLine, canRepin: true, buttonLabel: REPIN_LABEL,
+    help: 'An approver still has to approve the claim on the new sentence before anyone can use it.',
+  };
 }
