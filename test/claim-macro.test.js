@@ -115,7 +115,7 @@ describe('macroState', () => {
 
   it('macro copy uses no em or en dashes', () => {
     for (const f of ['src/frontend/macro-logic.js', 'src/frontend/claim-macro.jsx']) {
-      expect(readFileSync(f, 'utf8')).not.toMatch(/[–—]/);
+      expect(readFileSync(f, 'utf8')).not.toMatch(/[\u2013\u2014]/);
     }
   });
 });
