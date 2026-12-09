@@ -1,0 +1,277 @@
+// Pure helpers for the UI. No React or Forge imports here, so they run under vitest.
+
+export const STATUS_ORDER = ['approved', 'pending', 'draft', 'stale', 'expired', 'retired'];
+export const STATUS_LABEL = {
+  approved: 'Approved', pending: 'Waiting approval', draft: 'Draft', stale: 'Stale', expired: 'Expired', retired: 'Retired',
+};
+// Chart colour tokens, one per status, so every chart reads the same way.
+export const STATUS_CHART_COLOR = {
+  approved: 'color.chart.green.bold',
+  pending: 'color.chart.blue.bold',
+  draft: 'color.chart.gray.bold',
+  stale: 'color.chart.red.bold',
+  expired: 'color.chart.orange.bold',
+  retired: 'color.chart.gray.bolder',
+};
+export const CATEGORIES = [
+  'certification', 'security', 'privacy', 'performance', 'availability', 'pricing',
+  'social_proof', 'superlative', 'environmental', 'ai', 'other',
+];
+
+const DAY = 24 * 60 * 60 * 1000;
+
+export function prettyCategory(c) {
+  const s = String(c || 'other').replace(/_/g, ' ').trim();
+  if (s.toLowerCase() === 'ai') return 'AI';
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+export function statusLabel(s) { return STATUS_LABEL[s] || prettyCategory(s); }
+
+// Same shape as the getOverview resolver, computed from getRegister claims when that call fails.
+export function overviewFromClaims(claims, now = new Date()) {
+  const list = Array.isArray(claims) ? claims : [];
+  const t = now.getTime();
+  const counts = {};
+  const cat = new Map();
+  for (const c of list) {
+    const status = String(c.status || 'draft').toLowerCase();
+    counts[status] = (counts[status] || 0) + 1;
+    const k = `${c.category || 'other'}|${status}`;
+    cat.set(k, (cat.get(k) || 0) + 1);
+  }
+  const byCategory = [...cat.entries()].map(([k, n]) => {
+    const [category, status] = k.split('|');
+    return { category, status, n };
+  });
+  const expiringSoon = list
+    .filter((c) => c.status === 'approved' && c.expiresAt)
+    .filter((c) => { const e = Date.parse(c.expiresAt); return e > t && e - t <= 30 * DAY; })
+    .sort((a, b) => String(a.expiresAt).localeCompare(String(b.expiresAt)))
+    .map((c) => ({ key: c.key, canonical: c.canonical, expiresAt: c.expiresAt }));
+  const recentStale = list
+    .filter((c) => c.status === 'stale' || c.status === 'expired')
+    .map((c) => ({
+      claimKey: c.key,
+      canonical: c.canonical,
+      status: c.status,
+      reason: (c.evidence && c.evidence.staleReason) || (c.status === 'expired' ? `expired ${String(c.expiresAt || '').slice(0, 10)}` : null),
+      since: (c.evidence && c.evidence.staleAt) || c.updatedAt || null,
+      recallIssue: null,
+    }))
+    .sort((a, b) => String(b.since || '').localeCompare(String(a.since || '')));
+  return { counts, byCategory, expiringSoon, recentStale, openRecalls: recentStale.length, fallback: true };
+}
+
+// Defensive defaults so a partial payload never breaks the screen.
+export function normalizeOverview(ov) {
+  const o = ov || {};
+  return {
+    counts: o.counts || {},
+    byCategory: Array.isArray(o.byCategory) ? o.byCategory : [],
+    expiringSoon: Array.isArray(o.expiringSoon) ? o.expiringSoon : [],
+    recentStale: Array.isArray(o.recentStale) ? o.recentStale : [],
+    openRecalls: Number(o.openRecalls) || 0,
+    fallback: !!o.fallback,
+  };
+}
+
+export function totalClaims(counts) {
+  return Object.values(counts || {}).reduce((a, b) => a + (Number(b) || 0), 0);
+}
+
+export function kpis(ov) {
+  const c = ov.counts || {};
+  const attention = (c.stale || 0) + (c.expired || 0);
+  return [
+    { key: 'approved', label: 'Approved', value: c.approved || 0, hint: 'ready to reuse', tone: 'success' },
+    { key: 'attention', label: 'Stale or expired', value: attention, hint: attention ? 'do not publish these' : 'nothing to fix', tone: attention ? 'danger' : 'neutral' },
+    { key: 'pending', label: 'Waiting approval', value: c.pending || 0, hint: c.pending ? 'needs a second person' : 'queue is clear', tone: c.pending ? 'information' : 'neutral' },
+    { key: 'recalls', label: 'Open recalls', value: ov.openRecalls || 0, hint: ov.openRecalls ? 'published copy to pull back' : 'no recalls', tone: ov.openRecalls ? 'warning' : 'neutral' },
+  ];
+}
+
+export function donutData(counts) {
+  const keys = [...STATUS_ORDER, ...Object.keys(counts || {}).filter((k) => !STATUS_ORDER.includes(k))];
+  return keys
+    .filter((k) => (counts || {})[k] > 0)
+    .map((k) => ({ status: k, label: statusLabel(k), value: counts[k] }));
+}
+
+// Rows for a stacked bar chart, biggest categories first, statuses in a fixed order.
+export function categoryBarData(byCategory) {
+  const totals = new Map();
+  for (const r of byCategory || []) totals.set(r.category || 'other', (totals.get(r.category || 'other') || 0) + (Number(r.n) || 0));
+  const order = (s) => { const i = STATUS_ORDER.indexOf(s); return i < 0 ? 99 : i; };
+  return [...(byCategory || [])]
+    .filter((r) => Number(r.n) > 0)
+    .sort((a, b) => (totals.get(b.category || 'other') - totals.get(a.category || 'other'))
+      || String(a.category).localeCompare(String(b.category))
+      || order(a.status) - order(b.status))
+    .map((r) => ({ category: prettyCategory(r.category), status: statusLabel(r.status), n: Number(r.n) }));
+}
+
+export function statusPalette(statuses) {
+  return statuses.map((s) => ({ key: statusLabel(s), value: STATUS_CHART_COLOR[s] || 'color.chart.neutral' }));
+}
+
+export function daysUntil(iso, now = new Date()) {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return null;
+  return Math.ceil((t - now.getTime()) / DAY);
+}
+
+// Two-person rule, mirrored from service.approve so the button can explain itself up front.
+export function approvalBlock({ claim, me, settings }) {
+  if (!claim) return null;
+  if (settings && settings.separationOfDuties === false) return null;
+  if (!me) return null;
+  const requester = claim.approvalRequest && claim.approvalRequest.by;
+  if (me === requester || me === claim.createdBy) return 'Two-person rule: someone else must approve this claim.';
+  return null;
+}
+
+export function hasEvidence(ev) {
+  return !!(ev && (ev.pageId || ev.jiraVersion || ev.url || ev.quote));
+}
+
+export function requesterName(claim) {
+  const c = claim || {};
+  return (c.approvalRequest && c.approvalRequest.byName) || c.createdByName || null;
+}
+
+export function isAccountId(id) { return !!id && /^[\w:-]{20,}$/.test(String(id)); }
+
+// What the Who component should show: a User card, a readable name, or "system".
+export function whoDisplay(id, fallbackName) {
+  if (fallbackName) return { kind: 'name', text: String(fallbackName) };
+  if (isAccountId(id)) return { kind: 'user', id: String(id) };
+  return { kind: 'name', text: id ? String(id) : 'system' };
+}
+
+export function onboardingSteps({ claims, settings }) {
+  const list = claims || [];
+  const s = settings || {};
+  return [
+    { key: 'register', label: 'Load a claims register', done: list.length > 0 },
+    { key: 'project', label: 'Pick a Jira project for recall tasks', done: !!s.recallProjectKey },
+    { key: 'evidence', label: 'Pin claims to a Confluence evidence page', done: list.some((c) => c.evidence && c.evidence.pageId) },
+  ];
+}
+
+export function evidencePage(claims) {
+  const c = (claims || []).find((x) => x.evidence && x.evidence.pageId);
+  if (!c) return null;
+  return { pageId: String(c.evidence.pageId), url: c.evidence.url || null, label: c.evidence.label || 'Evidence page' };
+}
+
+// Jira global page URL from the module's localId (ari:cloud:ecosystem::extension/<app>/<env>/static/<module>).
+export function globalPageUrl(localId) {
+  const m = /extension\/([0-9a-f-]{36})\/([0-9a-f-]{36})\//i.exec(String(localId || ''));
+  return m ? `/jira/apps/${m[1]}/${m[2]}` : null;
+}
+
+export function issuePath(key) { return key ? `/browse/${encodeURIComponent(key)}` : null; }
+
+export function isoFromDate(d) {
+  if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(String(d))) return null;
+  return `${d}T00:00:00Z`;
+}
+
+export function isFutureDate(d, now = new Date()) {
+  const iso = isoFromDate(d);
+  return !!iso && Date.parse(iso) > now.getTime();
+}
+
+export function todayPlus(days, now = new Date()) {
+  return new Date(now.getTime() + days * DAY).toISOString().slice(0, 10);
+}
+
+export function validateProposal(form) {
+  const f = form || {};
+  const errors = {};
+  const text = String(f.text || '').trim();
+  if (!text) errors.text = 'Write the exact wording you want approved.';
+  else if (text.length < 8) errors.text = 'That is too short to be a claim.';
+  const url = String(f.evidenceUrl || '').trim();
+  if (url && !/^https?:\/\/\S+$/i.test(url)) errors.evidenceUrl = 'Use a full link that starts with https://';
+  return errors;
+}
+
+export function proposalPayload(form) {
+  const f = form || {};
+  const channels = (f.channels || []).map((o) => (typeof o === 'string' ? o : o && o.value)).filter(Boolean);
+  const category = f.category && typeof f.category === 'object' ? f.category.value : f.category;
+  return {
+    text: String(f.text || '').trim().replace(/[.!]+$/, ''),
+    evidenceUrl: String(f.evidenceUrl || '').trim() || null,
+    rationale: String(f.rationale || '').trim() || null,
+    category: category || null,
+    channels,
+  };
+}
+
+const EVENT_TONE = [
+  [/^approval:rejected/, 'removed'],
+  [/^status:stale/, 'removed'],
+  [/^status:expired/, 'moved'],
+  [/^recall/, 'moved'],
+  [/^status:approved/, 'success'],
+  [/^approval/, 'inprogress'],
+  [/^evidence/, 'new'],
+];
+
+export function eventAppearance(type) {
+  const t = String(type || '');
+  const hit = EVENT_TONE.find(([re]) => re.test(t));
+  return hit ? hit[1] : 'default';
+}
+
+export function eventLabel(type) {
+  const t = String(type || '');
+  const map = {
+    'status:approved': 'approved', 'status:stale': 'stale', 'status:expired': 'expired', 'status:retired': 'retired',
+    'approval:requested': 'requested', 'approval:rejected': 'rejected', 'recall:opened': 'recall opened',
+    'evidence:pinned': 'evidence pinned', proposed: 'proposed', imported: 'imported', created: 'created', updated: 'edited',
+  };
+  return map[t] || t.replace(/[:_]/g, ' ');
+}
+
+// Oldest to newest, last few only, for a compact timeline.
+export function timeline(events, max = 6) {
+  const list = [...(events || [])].sort((a, b) => String(a.at).localeCompare(String(b.at)) || (a.seq || 0) - (b.seq || 0));
+  return list.slice(-max).map((e) => ({ at: e.at, label: eventLabel(e.type), appearance: eventAppearance(e.type) }));
+}
+
+export const BYLINE_APPEARANCE = { PASS: 'success', FIX: 'moved', BLOCKED: 'removed' };
+
+export function bylineSummary(data) {
+  if (!data || !data.result) return null;
+  const findings = Array.isArray(data.result.findings) ? data.result.findings : [];
+  const issues = findings.filter((f) => f.verdict !== 'APPROVED');
+  const approved = findings.length - issues.length;
+  const parts = [];
+  if (approved) parts.push(`${approved} approved`);
+  if (issues.length) parts.push(`${issues.length} to review`);
+  return {
+    status: data.result.status || 'PASS',
+    issues,
+    countLine: findings.length ? `${findings.length} claim${findings.length === 1 ? '' : 's'} found: ${parts.join(', ')}.` : 'No objective claims found on this page.',
+    evidenceFor: Array.isArray(data.evidenceFor) ? data.evidenceFor : [],
+  };
+}
+
+export function simulateMessage(res) {
+  const r = res || {};
+  // The cascade returns one row per pinned claim: { claimKey, changed, reason }.
+  const rows = Array.isArray(r.result) ? r.result : [].concat((r.result && r.result.items) || []);
+  const stale = rows.filter((x) => x && x.changed).map((x) => x.claimKey).filter(Boolean);
+  const quote = r.removedQuote ? `Removed "${String(r.removedQuote).slice(0, 90)}" from the evidence page.` : 'Edited the evidence page.';
+  const tail = stale.length ? ` ${stale.join(', ')} ${stale.length === 1 ? 'is' : 'are'} now stale and recall tasks are open.` : ' Open the Recall tab to see the cascade.';
+  return quote + tail;
+}
+
+export function errorText(e) {
+  const m = e && (e.message || e.error) ? (e.message || e.error) : String(e || 'Unknown error');
+  return String(m).replace(/^Error:\s*/, '');
+}
