@@ -10,7 +10,7 @@
 //   evidence: { url, label, pageId, version, quote, staleReason }, approver, owner, category
 // }
 
-import { normalize, tokens, containment, trigramSimilarity, containsNormalized, splitSentences, extractNumbers, unitsCompatible, baseValue, lowerIsBetter, unitDim, maskUrls } from './normalize.js';
+import { normalize, tokens, containment, trigramSimilarity, containsNormalized, splitSentences, extractNumbers, unitsCompatible, baseValue, lowerIsBetter, unitDim, maskUrls, foldText } from './normalize.js';
 import { findRiskTerms, entitiesIn, guidanceFor, insideDenied } from './lexicon.js';
 
 // Figures with a unit, minus those inside a phrase the sentence denies ("we do not guarantee 100%
@@ -372,10 +372,17 @@ function deniedAt(ct, idx) {
   if (cut >= 0) win = win.slice(cut + 1);
   return win.some((w, i) => DENIERS.has(w) && !NEG_INTENSIFIERS.has(win[i + 1]));
 }
+// "payments" and "payment" are the same word for a prohibited wording. Short words, numbers and
+// words ending in "ss" ("access") are left as they are.
+function singular(w) {
+  return w.length > 3 && /[a-z][^s]s$/.test(w) && !/\d/.test(w) ? w.slice(0, -1) : w;
+}
 function findProhibited(seg, claims) {
   const st = rawTokens(seg.text);
   let ctCache = null;
   const clauseToks = () => (ctCache || (ctCache = clauseTokens(seg.text)));
+  let looseCache = null;
+  const looseTokens = () => (looseCache || (looseCache = rawTokens(String(seg.text || '').replace(/([A-Za-z])-(?=[A-Za-z])/g, '$1')).map(singular)));
   const hits = [];
   for (const claim of claims) {
     for (const pv of claim.prohibitedVariants || []) {
@@ -384,7 +391,18 @@ function findProhibited(seg, claims) {
       const vt = rawTokens(text);
       const exact = containsNormalized(seg.text, text);
       const idx = exact ? st.indexOf(vt[0]) : variantIndex(st, vt);
-      if (idx < 0) continue;
+      if (idx < 0) {
+        // Spelling variants of the same wording: "un-hackable" for "unhackable", "hallucinationfree"
+        // for "hallucination-free", "best payment platform" for "best payments platform".
+        const loose = looseTokens();
+        const lv = vt.map(singular);
+        let li = variantIndex(loose, lv);
+        if (li < 0 && lv.length > 1) li = loose.indexOf(lv.join(''));
+        if (li < 0) continue;
+        const negated = !vt.some((w) => NEGATORS.has(w)) && loose.slice(Math.max(0, li - 4), li).some((w) => NEGATORS.has(w));
+        hits.push({ claim, variant: typeof pv === 'string' ? { text: pv } : pv, negated });
+        continue;
+      }
       const ct = clauseToks();
       const cidx = exact ? ct.indexOf(vt[0]) : variantIndex(ct, vt);
       const negated = !vt.some((w) => NEGATORS.has(w)) && (cidx >= 0
@@ -479,6 +497,26 @@ function locate(text, needle) {
  * @param {{channel?: string, extractedClaims?: string[], now?: Date|string, extraTerms?: object[]}} opts
  */
 export function checkCopy(text, claims, opts = {}) {
+  // Judge the folded text (invisible characters, look-alike letters, doubled spaces and the like
+  // undone, see foldText), then point findings back at the words the user wrote.
+  const src = String(text || '');
+  const folded = foldText(src);
+  if (folded.text === src) return checkFolded(src, claims, opts);
+  const extractedClaims = (opts.extractedClaims || []).map((ec) => (typeof ec === 'string' ? foldText(ec).text : ec));
+  const res = checkFolded(folded.text, claims, { ...opts, extractedClaims });
+  const n = folded.text.length;
+  for (const f of res.findings) {
+    if (f.start == null || f.end == null) continue;
+    const a = f.start < n ? folded.from[f.start] : src.length;
+    const b = f.end > 0 ? folded.to[Math.min(f.end, n) - 1] : a;
+    f.start = a;
+    f.end = Math.max(a, b);
+    f.text = src.slice(f.start, f.end);
+  }
+  return res;
+}
+
+function checkFolded(text, claims, opts = {}) {
   const src = String(text || '');
   const now = opts.now ? new Date(opts.now) : new Date();
   const register = (claims || []).filter(Boolean);

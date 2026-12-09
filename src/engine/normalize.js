@@ -10,7 +10,9 @@ const SYNONYMS = [
   [/\btwice\b|\b2x\b|\b2 times\b|\bdouble\b/g, '2x'],
   [/\bthree times\b|\b3x\b|\b3 times\b|\btriple\b/g, '3x'],
   [/\bper cent\b|\bpercent\b/g, '%'],
-  [/\bcarbon[- ]neutral\b/g, 'carbonneutral'],
+  [/\bcarbon[- ]?neutral\b/g, 'carbonneutral'],
+  // "No. 1", "number one" and "# 1" are the same ranking claim as "#1".
+  [/\bnumber one\b|\bno\. ?1\b|#\s+1\b/g, '#1'],
   [/\bsoc[\s-]?(?:2|ii)\b/g, 'soc2'],
   [/\bsoc[\s-]?1\b/g, 'soc1'],
   [/\biso(?:[ /-]?iec)?[ /-]?27001\b/g, 'iso27001'],
@@ -19,7 +21,7 @@ const SYNONYMS = [
   [/\btype (ii|2)\b/g, 'type2'],
   [/\btype (i|1)\b/g, 'type1'],
   [/\bfed ?ramp\b/g, 'fedramp'],
-  [/\bup ?time\b/g, 'uptime'],
+  [/\bup[- ]?time\b/g, 'uptime'],
   [/\baes[- ]?256\b/g, 'aes256'],
   [/\bend[- ]to[- ]end\b/g, 'e2e'],
   [/\breal[- ]time\b/g, 'realtime'],
@@ -50,18 +52,161 @@ function memo(fn, max = 4000) {
   };
 }
 
+// ---------- Folding: undo characters that hide a claim from the matcher ----------
+// Copy pasted from a CMS, a design tool or an HTML source can carry invisible characters
+// ("S\u200bOC 2"), look-alike letters from other scripts (Cyrillic "\u043e" in "SOC"), typographic
+// hyphens, footnote marks ("certified\u00b9"), emoji between words, Markdown emphasis
+// ("__carbon neutral__"), HTML entities and doubled spaces. A reader sees the claim; the matcher
+// would not. foldText rewrites those and keeps, for every output character, the span of the
+// original text it came from, so findings can still point at what the user wrote.
+
+const INVISIBLE_RE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0]|\udb40[\udc00-\udc7f\udd00-\uddef]/g;
+// Pictographs between words ("carbon \u{1f331} neutral"). Bullets the sentence splitter relies on stay.
+const EMOJI_RE = /(?![\u2022\u2023\u25aa\u25e6\u00b7\u00a9\u00ae\u2122])[\p{Extended_Pictographic}\u{1f3fb}-\u{1f3ff}\u{1f1e6}-\u{1f1ff}\u20e3]/gu;
+const HYPHENS_RE = /[\u2010\u2011\u2012\u2212\ufe63\uff0d\u02d7]/g;
+const HSPACE_RE = /[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]{2,}|[\t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
+// Trademark signs and footnote superscripts after a word or number ("SOC 2\u00b9", "certified\u2122").
+// A superscript right after a capital stays: "SOC\u00b2" is SOC 2.
+const MARKS_RE = /[\u2122\u2120\u00ae\u00a9]|(?<=[a-z0-9\u00b9\u00b2\u00b3\u2070-\u2079.,)\]])[\u00b9\u00b2\u00b3\u2070\u2074-\u2079]+/g;
+// Markdown emphasis markers touching a word. Between two letters they separate words ("carbon_neutral").
+const EMPHASIS_RE = /[*_]+/g;
+// Dotted acronyms of three or more letters ("S.O.C. 2", "P.C.I."). Two-letter ones ("U.S.") are left alone.
+const DOTTED_RE = /(?<![A-Za-z.])((?:[A-Z]\.){2,}[A-Z])(\.)?(?![A-Za-z])/g;
+const ENTITY_RE = /&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]{2,6}\d?));/gi;
+const NAMED_ENTITIES = {
+  nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ', amp: '&', shy: '', zwj: '', zwnj: '', lrm: '', rlm: '', hyphen: '-', dash: '-',
+  ndash: '-', mdash: '-', minus: '-', quot: '"', apos: "'", lsquo: "'", rsquo: "'", ldquo: '"', rdquo: '"',
+  lt: '<', gt: '>', trade: '', reg: '', copy: '', sup1: '\u00b9', sup2: '\u00b2', sup3: '\u00b3', percnt: '%', num: '#',
+};
+// Latin look-alikes from Cyrillic and Greek. Only applied to words that mix them with Latin letters
+// or consist of nothing but look-alikes, so real Cyrillic and Greek text is left alone.
+const CONFUSABLES = {
+  '\u0410': 'A', '\u0412': 'B', '\u0415': 'E', '\u041a': 'K', '\u041c': 'M', '\u041d': 'H', '\u041e': 'O', '\u0420': 'P', '\u0421': 'C', '\u0422': 'T',
+  '\u0425': 'X', '\u0423': 'Y', '\u0405': 'S', '\u0406': 'I', '\u0408': 'J', '\u051a': 'Q', '\u051c': 'W',
+  '\u0430': 'a', '\u0435': 'e', '\u043e': 'o', '\u0440': 'p', '\u0441': 'c', '\u0443': 'y', '\u0445': 'x', '\u0455': 's', '\u0456': 'i',
+  '\u0458': 'j', '\u04bb': 'h', '\u0501': 'd', '\u051b': 'q', '\u051d': 'w', '\u0461': 'w', '\u0475': 'v',
+  '\u0391': 'A', '\u0392': 'B', '\u0395': 'E', '\u0396': 'Z', '\u0397': 'H', '\u0399': 'I', '\u039a': 'K', '\u039c': 'M', '\u039d': 'N',
+  '\u039f': 'O', '\u03a1': 'P', '\u03a4': 'T', '\u03a5': 'Y', '\u03a7': 'X', '\u03bf': 'o', '\u03b1': 'a', '\u03bd': 'v', '\u03b9': 'i',
+  '\u03ba': 'k', '\u03c1': 'p', '\u03c5': 'u', '\u03c7': 'x',
+};
+const CONFUSABLE_CLASS = new RegExp(`[${Object.keys(CONFUSABLES).join('')}]`);
+const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
+
+// Replace regex matches, carrying each output character's original span [from, to).
+function foldPass(st, re, fn) {
+  re.lastIndex = 0;
+  if (!re.test(st.text)) return st;
+  re.lastIndex = 0;
+  let text = '';
+  const from = [];
+  const to = [];
+  let last = 0;
+  let m;
+  const keep = (a, b) => {
+    text += st.text.slice(a, b);
+    for (let i = a; i < b; i++) { from.push(st.from[i]); to.push(st.to[i]); }
+  };
+  while ((m = re.exec(st.text)) !== null) {
+    if (!m[0]) { re.lastIndex++; continue; }
+    const a = m.index;
+    const b = a + m[0].length;
+    const rep = fn(m, st.text);
+    if (rep === m[0]) continue;
+    keep(last, a);
+    text += rep;
+    for (let k = 0; k < rep.length; k++) { from.push(st.from[a]); to.push(st.to[b - 1]); }
+    last = b;
+  }
+  keep(last, st.text.length);
+  return { text, from, to };
+}
+
+function decodeEntity(m) {
+  if (m[1] || m[2]) {
+    const cp = m[1] ? parseInt(m[1], 10) : parseInt(m[2], 16);
+    return cp > 0 && cp <= 0x10ffff && !(cp >= 0xd800 && cp <= 0xdfff) ? String.fromCodePoint(cp) : m[0];
+  }
+  const v = NAMED_ENTITIES[m[3].toLowerCase()];
+  return v === undefined ? m[0] : v;
+}
+
+// Compatibility forms one code point at a time: fullwidth "\uff13x", ligatures "certi\ufb01ed",
+// superscripts. Forms that would add sentence punctuation ("\u2026" to "...") are kept as they are.
+const COMPAT_RE = /[^\x00-\x7f]/gu;
+function compat(m) {
+  const n = m[0].normalize('NFKC');
+  return /[.!?\n]/.test(n) ? m[0] : n;
+}
+
+function foldWord(m) {
+  const w = m[0];
+  if (!CONFUSABLE_CLASS.test(w)) return w;
+  const letters = [...w].filter((c) => /\p{L}/u.test(c));
+  const latin = letters.some((c) => /[A-Za-z]/.test(c));
+  const allConfusable = letters.every((c) => CONFUSABLES[c] || /[A-Za-z]/.test(c));
+  if (!latin && !allConfusable) return w;
+  return [...w].map((c) => CONFUSABLES[c] || c).join('');
+}
+
+const URLISH_RE = /\S*(?:https?:\/\/|www\.|@|\.(?:com|io|co|net|org|dev|app|ai)\/)\S*/gi;
+
+/**
+ * Fold text for claim matching. Returns { text, from, to }: for output character i, the original
+ * text it came from is src.slice(from[i], to[i]). Plain ASCII text with nothing to fold comes back
+ * as is, with from and to set to null.
+ */
+export function foldText(src) {
+  const s = String(src || '');
+  // Fast path: plain ASCII without entities, emphasis, dotted acronyms or doubled spaces.
+  if (!/[^\x00-\x7f]|&|[*_]|[A-Z]\.[A-Z]|[ \t]{2}|\t/.test(s)) return { text: s, from: null, to: null };
+  // One entry per UTF-16 code unit (Array.from over a string would count code points).
+  let st = { text: s, from: Array.from({ length: s.length }, (_, i) => i), to: Array.from({ length: s.length }, (_, i) => i + 1) };
+  if (s.includes('&')) st = foldPass(st, ENTITY_RE, decodeEntity);
+  st = foldPass(st, INVISIBLE_RE, () => '');
+  st = foldPass(st, MARKS_RE, () => '');
+  st = foldPass(st, EMOJI_RE, () => ' ');
+  st = foldPass(st, COMPAT_RE, compat);
+  st = foldPass(st, HYPHENS_RE, () => '-');
+  st = foldPass(st, WORD_RE, foldWord);
+  if (/[*_]/.test(st.text)) {
+    const urls = [];
+    URLISH_RE.lastIndex = 0;
+    let u;
+    while ((u = URLISH_RE.exec(st.text)) !== null) urls.push([u.index, u.index + u[0].length]);
+    const word = (c) => /[\p{L}\p{N}]/u.test(c || '');
+    st = foldPass(st, EMPHASIS_RE, (m, t) => {
+      if (urls.some(([a, b]) => m.index >= a && m.index < b)) return m[0];
+      const before = t[m.index - 1];
+      const after = t[m.index + m[0].length];
+      if (word(before) && word(after)) return ' ';
+      return word(before) || before === '%' || word(after) ? '' : m[0];
+    });
+  }
+  st = foldPass(st, DOTTED_RE, (m, t) => {
+    const letters = m[1].replace(/\./g, '');
+    const after = t.slice(m.index + m[0].length).match(/^[ \t]*(\S?)/)[1];
+    return letters + (m[2] && (!after || /[A-Z]/.test(after)) ? '.' : '');
+  });
+  st = foldPass(st, HSPACE_RE, () => ' ');
+  return st;
+}
+
 const normalizeCached = memo(normalizeUncached);
 export function normalize(text) {
   return normalizeCached(String(text || ''));
 }
 
 function normalizeUncached(text) {
-  let t = String(text || '')
+  let t = foldText(String(text || '')).text
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[\u2018\u2019\u201b]/g, "'")
     .replace(/[\u201c\u201d]/g, '"')
-    .replace(/[\u2013\u2014]/g, '-');
+    .replace(/[\u2013\u2014]/g, '-')
+    // Collapse whitespace before the synonyms, so "carbon  neutral" is "carbon neutral".
+    .replace(/\s+/g, ' ')
+    // A spaced hyphen or dash between two words joins them like a plain one ("carbon - neutral").
+    .replace(/([a-z]) - (?=[a-z])/g, '$1-');
   t = t.replace(/(\d),(?=\d{3}\b)/g, '$1');
   for (const [re, rep] of SYNONYMS) t = t.replace(re, rep);
   t = t.replace(/([a-z0-9])-(?=[a-z])/g, '$1 ');

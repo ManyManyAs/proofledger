@@ -234,6 +234,14 @@ export function adfToText(node) {
   if (node.type === 'text') return node.text || '';
   // A line break inside a paragraph is a space: a claim split by Shift+Enter is still one claim.
   if (node.type === 'hardBreak') return ' ';
+  const attrs = node.attrs || {};
+  // Inline nodes that show text to the reader: a status lozenge ("SOC 2 certified") is copy too.
+  // An emoji between two words still separates them.
+  if (node.type === 'status') return ` ${attrs.text || ''} `;
+  if (node.type === 'emoji') return ' ';
   const inner = (node.content || []).map(adfToText).join(node.type === 'doc' ? '\n' : '');
-  return ['paragraph', 'heading', 'listItem', 'codeBlock'].includes(node.type) ? `${inner}\n` : inner;
+  // An expand's title is visible copy, on a line of its own.
+  if ((node.type === 'expand' || node.type === 'nestedExpand') && attrs.title) return `${attrs.title}\n${inner}`;
+  // Block nodes end a line, so the last word of one item does not run into the next ("neutralWe").
+  return ['paragraph', 'heading', 'listItem', 'codeBlock', 'taskItem', 'decisionItem', 'caption'].includes(node.type) ? `${inner}\n` : inner;
 }
