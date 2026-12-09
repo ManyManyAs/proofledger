@@ -137,5 +137,5 @@ function finish(out) {
 // Lines for a recall task description: unrecorded results only (recorded ones are listed already).
 export function unrecordedCopyLines(radius, max = 10) {
   const rows = ((radius && radius.results) || []).filter((r) => !r.recorded).slice(0, max);
-  return rows.map((r) => `- ${r.kind === 'page' ? 'Confluence page' : `Jira issue ${r.key}:`} ${r.title}${r.url ? ` (${r.url})` : ''}`);
+  return rows.map((r) => `- ${r.kind === 'page' ? 'Confluence page:' : `Jira issue ${r.key}:`} ${r.title}${r.url && /^https?:\/\//.test(r.url) ? ` (${r.url})` : ''}`);
 }

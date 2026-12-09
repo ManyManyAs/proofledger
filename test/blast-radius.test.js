@@ -147,8 +147,8 @@ describe('findBlastRadius', () => {
     expect(DASHES.test(s)).toBe(false);
     expect(blastRadiusSummary({ phrases: ['x y z'], results: [] })).toBe('No other pages or issues contain "x y z".');
     const lines = unrecordedCopyLines(r);
-    expect(lines[0]).toBe('- Confluence page Partner one-pager (/wiki/spaces/MKT/pages/3001/Partner)');
-    expect(lines[2]).toBe('- Jira issue REC-3: Launch page copy: Lumora Pay Wallets (/browse/REC-3)');
+    expect(lines[0]).toBe('- Confluence page: Partner one-pager');
+    expect(lines[2]).toBe('- Jira issue REC-3: Launch page copy: Lumora Pay Wallets');
   });
 });
 

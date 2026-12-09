@@ -2,7 +2,7 @@
 
 export const STATUS_ORDER = ['approved', 'pending', 'draft', 'stale', 'expired', 'retired'];
 export const STATUS_LABEL = {
-  approved: 'Approved', pending: 'Waiting approval', draft: 'Draft', stale: 'Stale', expired: 'Expired', retired: 'Retired',
+  approved: 'Approved', pending: 'Waiting for approval', draft: 'Draft', stale: 'Stale', expired: 'Expired', retired: 'Retired',
 };
 // Chart colour tokens, one per status, so every chart reads the same way.
 export const STATUS_CHART_COLOR = {
