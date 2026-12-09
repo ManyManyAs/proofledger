@@ -4,6 +4,8 @@
 
 Marketing, sales and PR repeat claims like "SOC 2 Type II", "99.95% uptime" or "trusted by 4,000 businesses", and each one is only true while its evidence holds. When a report lapses or a release is rolled back, nobody knows which web pages, decks and emails now say something false.
 
+![How ProofLedger works](docs/architecture.png)
+
 ## For judges: 10 minute test path
 
 You need a Jira + Confluence site where you are an admin. Each step lists what you should see.
@@ -62,6 +64,13 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 | **ProofLedger claim macro** | Embeds an approved claim in a Confluence page. It turns red when the claim goes stale or expires. |
 | **Rovo agent** | *Claims Counsel* writes from the claims kit, checks copy in Jira and Confluence chats, explains each finding, proposes compliant wording and records publications. |
 | **MCP server** | 10 tools exposed through Forge `rovo:mcp`, usable from any MCP client via `https://mcp.atlassian.com/forge/<appId>` with OAuth 2.1. |
+
+## Screenshots
+
+| | |
+|---|---|
+| ![Overview](docs/overview.png) | ![Check copy](docs/check.png) |
+| ![Claims check panel on a Jira issue](docs/issue-panel.png) | ![Copy search for a stale claim](docs/copy-search.png) |
 
 ## MCP tools
 
