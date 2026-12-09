@@ -8,7 +8,7 @@ import { createStore, createKvsBackend } from './store/store.js';
 import { createService } from './service.js';
 import { createCascade } from './cascade.js';
 import { createAtlassian, adfToText } from './atlassian.js';
-import { LUMORA_CLAIMS } from './demo/lumora.js';
+import { demoClaims } from './demo/lumora.js';
 
 import { readSnapshot, createSnapshotStore, publishSnapshot, drainOutbox, applyOutbox, findRegisterPage } from './snapshot.js';
 
@@ -112,6 +112,8 @@ export const recordPublicationAction = action(async (p, c, { svc }) => svc.recor
   text: p.text, channel: p.channel, url: p.url, title: p.title, actor: actorOf(c),
 }));
 
+export const getClaimsKitAction = action(async (p, c, { svc }) => svc.claimsKit({ channel: p.channel, topic: p.topic }));
+
 // ---------- UI resolvers ----------
 
 const resolver = new Resolver();
@@ -146,15 +148,16 @@ rw('importFromPage', async (p, c, { svc }) => svc.importFromPage(String(p.pageId
 rw('loadDemo', async (p, c, { store }) => {
   const existing = await store.listClaims();
   if (existing.length && !p.force) return { loaded: 0, message: 'Register is not empty.' };
-  return { loaded: await store.seed(LUMORA_CLAIMS, actorOf(c) || 'demo') };
+  return { loaded: await store.seed(demoClaims(new Date()), actorOf(c) || 'demo') };
 });
 rw('seedEvidencePage', async (p, c, { svc }) => svc.seedEvidencePage(actorOf(c)));
 // Demo reset for repeatable walkthroughs: demo register, restored evidence page, one sample publication.
 rw('resetDemo', async (p, c, { store, svc }) => {
   const actor = actorOf(c) || 'demo';
-  await store.seed(LUMORA_CLAIMS, actor);
-  // Claims added while trying the app (proposals, imports) go, so the demo starts from the same 25.
-  const keep = new Set(LUMORA_CLAIMS.map((x) => x.key));
+  const seeded = demoClaims(new Date());
+  await store.seed(seeded, actor);
+  // Claims added while trying the app (proposals, imports) go, so the demo starts from the same set.
+  const keep = new Set(seeded.map((x) => x.key));
   for (const extra of (await store.listClaims()).filter((x) => !keep.has(x.key))) await store.deleteClaim(extra.key);
   await store.saveSettings({ separationOfDuties: true });
   const cleared = await store.clearUsages();
@@ -163,7 +166,13 @@ rw('resetDemo', async (p, c, { store, svc }) => {
     text: 'Lumora Pay has a SOC 2 Type II report. Customer data is encrypted at rest with AES-256 and in transit with TLS 1.2+.',
     channel: 'web', url: 'https://lumora.example/security', title: 'Security page', actor,
   });
-  return { claims: LUMORA_CLAIMS.length, cleared, page: evidence.page, pinned: evidence.pinned, publication: pub.claimKeys };
+  return { claims: seeded.length, cleared, page: evidence.page, pinned: evidence.pinned, publication: pub.claimKeys };
+});
+r('getOverview', async (p, c, { svc }) => svc.overview());
+// Demo: remove a pinned sentence from the seeded evidence page and run the cascade now.
+rw('simulateEvidenceChange', async (p, c, { svc, cascade }) => {
+  if (!cascade) throw new Error('Run this from ProofLedger in Jira, where the register lives.');
+  return svc.simulateEvidenceChange({ actor: actorOf(c), cascade });
 });
 r('checkPage', async (p, c, { svc }) => svc.checkPage(p.pageId));
 
@@ -240,6 +249,8 @@ export async function dailySweep() {
   const { cascade } = await local();
   const expired = await cascade.expireSweep(new Date());
   if (expired.length) console.log(`expired: ${expired.join(', ')}`);
+  const renewals = await cascade.renewalSweep(new Date());
+  if (renewals.length) console.log(`renewal tasks: ${JSON.stringify(renewals)}`);
 }
 
 // ---------- Jira workflow validator: block publishing copy with BLOCKED claims ----------

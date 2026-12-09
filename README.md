@@ -15,7 +15,7 @@ Marketing, sales and PR teams constantly repeat product claims: "SOC 2 Type II",
 | **Auto-fix** | Rewrites copy with approved wording and removes stale claims. Leaves `NEEDS_REVIEW` sentences alone. |
 | **Approvals** | Draft -> sent for approval -> approved or rejected with a reason. The approver signs off once on the exact wording and the evidence version; after that every team reuses the claim. Two-person rule: whoever drafts or requests a claim cannot approve it. Editing the wording or evidence of an approved claim voids the approval and sends it back. |
 | **Audit log** | Every proposal, approval, rejection, evidence change and recall, with who and when. Export to a Confluence page for auditors who do not use the app. |
-| **MCP server** | 8 tools exposed through Forge `rovo:mcp`, usable from any MCP client (Claude, Cursor, VS Code...) via `https://mcp.atlassian.com/forge/<appId>` with OAuth 2.1. |
+| **MCP server** | 9 tools exposed through Forge `rovo:mcp`, usable from any MCP client (Claude, Cursor, VS Code...) via `https://mcp.atlassian.com/forge/<appId>` with OAuth 2.1. |
 | **Rovo agent** | *Claims Counsel* reviews copy in Jira and Confluence chats, explains each finding and proposes compliant wording. |
 | **Workflow gate** | A Jira workflow validator blocks transitions (e.g. "Ready to publish") when the issue's copy contains BLOCKED claims. |
 | **Confluence byline** | Every page shows its claims status, or "Evidence for N claims" on evidence pages. |
@@ -32,6 +32,7 @@ Marketing, sales and PR teams constantly repeat product claims: "SOC 2 Type II",
 | `list-stale-claims` | What cannot be said right now, and why. |
 | `propose-claim` | Propose a new claim as a draft for review. |
 | `record-publication` | Record where approved copy was published, so a future recall can find it. |
+| `get-claims-kit` | Writing brief for a channel and topic: approved, in-date claims with required words and phrases to avoid. Write from it, then check. |
 
 ## Architecture
 

@@ -1,11 +1,12 @@
 // Use cases shared by the MCP/Rovo actions, the UI resolvers and the Jira/Confluence modules.
 import { checkCopy, lookupClaim } from './engine/engine.js';
 import { findRiskTerms } from './engine/lexicon.js';
-import { splitSentences } from './engine/normalize.js';
+import { splitSentences, containsNormalized } from './engine/normalize.js';
 import { htmlToText } from './cascade.js';
 import { newestFirst } from './store/store.js';
 
 const MAX_FINDINGS = 25;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function parseList(value) {
   if (Array.isArray(value)) return value.map(String);
@@ -337,6 +338,107 @@ export function createService({ store, atl }) {
       const asEvidence = await store.claimsByPage(pageId);
       return { page: { id: page.id, title: page.title }, result: res, evidenceFor: asEvidence.map((c) => ({ key: c.key, status: c.status })) };
     },
+
+    // ---------- Demo agent, overview and simulation ----------
+
+    // Writing brief for agents: approved, in-date claims allowed on the channel, with the words
+    // that must go with them and the variants that must never be used. Write from this, then check.
+    async claimsKit({ channel, topic, now } = {}) {
+      const t = now ? new Date(now).getTime() : Date.now();
+      const ch = channel ? String(channel).trim().toLowerCase() : null;
+      const all = await register();
+      let usable = all.filter((c) => c.status === 'approved'
+        && (!c.expiresAt || new Date(c.expiresAt).getTime() > t)
+        && (!ch || !(c.channels || []).length || c.channels.includes(ch)));
+      const q = String(topic || '').trim();
+      if (q) {
+        const cat = q.toLowerCase().replace(/[\s-]+/g, '_');
+        const byCategory = usable.filter((c) => c.category === cat);
+        usable = byCategory.length ? byCategory : lookupClaim(q, usable, { limit: 10, minScore: 0.15 }).map((m) => m.claim);
+      }
+      const blocked = all.filter((c) => ['stale', 'expired'].includes(c.status)
+        || (c.status === 'approved' && c.expiresAt && new Date(c.expiresAt).getTime() <= t));
+      return {
+        channel: ch || 'any',
+        topic: q || null,
+        asOf: new Date(t).toISOString(),
+        claims: usable.map((c) => {
+          const o = { claimKey: c.key, say: c.canonical, category: c.category };
+          if (c.aliases && c.aliases.length) o.alsoOk = c.aliases.slice(0, 3);
+          if (c.requiredQualifier) o.mustInclude = c.requiredQualifier;
+          const never = (c.prohibitedVariants || []).map((v) => (typeof v === 'string' ? v : v.text)).filter(Boolean);
+          if (never.length) o.never = never;
+          if (c.expiresAt) o.expiresAt = c.expiresAt;
+          return o;
+        }),
+        doNotUse: blocked.slice(0, 10).map((c) => ({ claimKey: c.key, wording: c.canonical, status: c.status === 'approved' ? 'expired' : c.status })),
+        instruction: usable.length
+          ? 'Use only these claims, in the "say" wording or an "alsoOk" variant. Keep any "mustInclude" words next to the claim and never use a "never" phrase. Do not add numbers, certifications or comparisons that are not here. Then run check-copy on the draft before you show it.'
+          : `No approved claims match${q ? ` "${q}"` : ''}${ch ? ` for the ${ch} channel` : ''}. Write without objective claims, or propose one with propose-claim.`,
+      };
+    },
+
+    // Numbers for the Overview tab.
+    async overview({ now } = {}) {
+      const t = now ? new Date(now).getTime() : Date.now();
+      const all = await register();
+      const byStatus = {};
+      const byCategory = {};
+      for (const c of all) {
+        const st = c.status || 'draft';
+        const cat = c.category || 'other';
+        byStatus[st] = (byStatus[st] || 0) + 1;
+        byCategory[cat] = byCategory[cat] || {};
+        byCategory[cat][st] = (byCategory[cat][st] || 0) + 1;
+      }
+      const soon = t + 30 * DAY_MS;
+      const expiringSoon = all
+        .filter((c) => c.status === 'approved' && c.expiresAt)
+        .map((c) => ({ c, at: new Date(c.expiresAt).getTime() }))
+        .filter(({ at }) => at > t && at <= soon)
+        .sort((a, b) => a.at - b.at)
+        .map(({ c, at }) => ({ claimKey: c.key, canonical: c.canonical, expiresAt: c.expiresAt, days: Math.ceil((at - t) / DAY_MS), owner: c.owner || null }));
+      const board = await svc.recallBoard();
+      const recentStale = [...board]
+        .sort((a, b) => String(b.since || '').localeCompare(String(a.since || '')))
+        .slice(0, 5)
+        .map((x) => ({ claimKey: x.claimKey, canonical: x.canonical, status: x.status, reason: x.reason, since: x.since || null, recallIssue: x.recallIssue, publications: x.usages.length }));
+      const recalls = board.filter((x) => x.recallIssue).map((x) => ({ claimKey: x.claimKey, issueKey: x.recallIssue, publications: x.usages.length }));
+      return { total: all.length, byStatus, byCategory, expiringSoon, recentStale, openRecalls: recalls.length, recalls };
+    },
+
+    // Demo: edit the seeded evidence page the way a security lead would, removing one pinned
+    // sentence (the HIPAA one if it is there, else the first approved quote still on the page),
+    // then run the cascade right away so the walkthrough does not wait for the 5-minute sweep.
+    async simulateEvidenceChange({ actor, cascade } = {}) {
+      const all = await register();
+      const label = 'Security & Compliance Facts';
+      const onDemoPage = all.find((c) => c.evidence && c.evidence.pageId && (c.key === 'CLM-4' || c.evidence.label === label));
+      let pageId = onDemoPage ? String(onDemoPage.evidence.pageId) : null;
+      if (!pageId) {
+        const space = await atl.firstSpace();
+        pageId = space ? await atl.findPageByTitle(space.id, 'Lumora Pay: Security & Compliance Facts') : null;
+      }
+      if (!pageId) throw new Error('Create the demo evidence page first (Settings, Create demo evidence page, or Reset demo).');
+      const page = await atl.getPage(pageId);
+      if (!page) throw new Error(`Evidence page ${pageId} is not readable. Reset the demo to recreate it.`);
+      const pinned = all.filter((c) => c.evidence && String(c.evidence.pageId) === String(pageId) && c.evidence.quote);
+      const candidates = [
+        ...pinned.filter((c) => c.key === 'CLM-4'),
+        ...pinned.filter((c) => c.key !== 'CLM-4' && c.status === 'approved'),
+      ];
+      let target = null;
+      let body = null;
+      for (const c of candidates) {
+        body = removeQuote(page.body, c.evidence.quote);
+        if (body !== null) { target = c; break; }
+      }
+      if (!target) throw new Error('Every pinned sentence is already gone from the evidence page. Reset the demo to restore it.');
+      await atl.updatePage({ id: page.id, title: page.title, version: (page.version || 1) + 1, body });
+      await store.logEvent(target.key, 'evidence:simulated', { pageId: String(page.id), quote: target.evidence.quote }, actor);
+      const result = cascade ? await cascade.onPageUpdated(String(page.id)) : null;
+      return { pageId: String(page.id), claimKey: target.key, removedQuote: target.evidence.quote, result };
+    },
   };
   return svc;
 }
@@ -435,4 +537,18 @@ function sentenceCase(suggested, original) {
   let s = String(suggested).trim();
   if (!/[.!?]$/.test(s) && /[.!?]$/.test(String(original).trim())) s += String(original).trim().slice(-1);
   return s;
+}
+
+// Remove a quoted sentence from storage-format HTML. Returns null when the quote is not there.
+export function removeQuote(html, quote) {
+  const body = String(html || '');
+  if (!quote) return null;
+  const escaped = escapeHtml(quote);
+  if (body.includes(escaped)) {
+    return body.replace(escaped, '').replace(/<p>\s*<\/p>/g, '');
+  }
+  // Confluence may re-encode the page: drop the first block whose text holds the quote.
+  const blocks = body.match(/<(p|li|td)\b[^>]*>[\s\S]*?<\/\1>/gi) || [];
+  const hit = blocks.find((b) => containsNormalized(htmlToText(b), quote));
+  return hit ? body.replace(hit, '') : null;
 }

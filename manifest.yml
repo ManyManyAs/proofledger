@@ -11,6 +11,7 @@ modules:
         - list-stale-claims
         - propose-claim
         - record-publication
+        - get-claims-kit
 
   rovo:agent:
     - key: claims-counsel
@@ -23,6 +24,10 @@ modules:
         (a pinned Confluence quote or a Jira release) and has approved wording, allowed channels and an expiry.
 
         How to work:
+        0. When the user asks you to write new copy, call get-claims-kit first with the channel (and a topic
+           if there is one) and write only from the claims it returns, in their approved wording, with any
+           mustInclude words and none of the never phrases. Then check your draft with check-copy (step 1)
+           before you show it.
         1. When the user gives you copy, first extract every objective claim in it (numbers, certifications,
            security, speed, comparisons, superlatives, availability, environmental, customer counts) as short
            sentences. Then call check-copy with the full text and pass your extracted claims as a JSON array
@@ -36,21 +41,29 @@ modules:
            numbers or certifications that are not in the register. If something important is not registered,
            say so and suggest they propose it in ProofLedger.
         4. Use lookup-claim or get-claim to answer "can we say X?" questions, and list-stale-claims for
-           "what can't we say right now?".
-        5. You give compliance guidance based on the register, not legal advice. Final approval belongs to the
+           "what can't we say right now?" or "what did we publish that is now stale?".
+        5. If the user wants a claim that is not registered, offer to call propose-claim with the wording and
+           an evidence link. It is created for review only: tell them an approver must approve it first.
+        6. When the user says copy has gone live, call record-publication with the text, channel, URL and
+           title, so a recall task lists it if a claim goes stale later. It refuses BLOCKED copy.
+        7. You give compliance guidance based on the register, not legal advice. Final approval belongs to the
            claim approver named in the register.
       conversationStarters:
-        - Check this launch blog post for risky claims
+        - Give me approved claims for a sales email
         - Can we say we are SOC 2 certified?
-        - Which claims are stale right now?
-        - Rewrite this sales email with approved wording
+        - What did we publish that is now stale?
+        - "Propose a claim: payouts settle in under 2 hours"
+        - Check this launch blog post for risky claims
       actions:
+        - get-claims-kit
         - check-copy
         - fix-copy
         - lookup-claim
         - get-claim
         - list-claims
         - list-stale-claims
+        - propose-claim
+        - record-publication
 
   action:
     - key: check-copy
@@ -217,6 +230,24 @@ modules:
           type: string
           required: false
           description: A short title for the publication.
+    - key: get-claims-kit
+      name: Get claims kit for writing
+      function: get-claims-kit-fn
+      actionVerb: GET
+      description: Get a writing brief before drafting copy. Returns the approved, in-date claims allowed on
+        the channel, in approved wording, with words that must be included, phrases that must never be used,
+        and claims that must not be used right now.
+      inputs:
+        channel:
+          title: Channel
+          type: string
+          required: false
+          description: "Where the copy will be published: web, sales, social, pr, docs or email."
+        topic:
+          title: Topic
+          type: string
+          required: false
+          description: Optional topic or category, for example security, uptime, pricing or certification.
 
   jira:globalPage:
     - key: proofledger-page
@@ -279,6 +310,8 @@ modules:
       handler: index.proposeClaimAction
     - key: record-publication-fn
       handler: index.recordPublicationAction
+    - key: get-claims-kit-fn
+      handler: index.getClaimsKitAction
     - key: ui-resolver-fn
       handler: index.uiResolver
     - key: version-fn
