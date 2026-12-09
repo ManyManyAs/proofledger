@@ -3,7 +3,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { createStore, createMemoryBackend } from '../src/store/store.js';
 import { createService, cleanPageId, normalizeDate, spliceClean } from '../src/service.js';
 import { createCascade, htmlToText, quoteStillPresent } from '../src/cascade.js';
-import { LUMORA_CLAIMS, DEMO_NOW } from '../src/demo/lumora.js';
+import { LUMORA_CLAIMS, DEMO_NOW, DEMO_COPY } from '../src/demo/lumora.js';
 
 const SOC_SENTENCE = '<p>Lumora Pay received an unqualified SOC 2 Type II report covering Oct 2025 to Sep 2026.</p>';
 const AES_SENTENCE = '<p>All customer data is encrypted at rest using AES-256 and in transit using TLS 1.2 or higher.</p>';
@@ -129,6 +129,44 @@ describe('fixCopy output', () => {
     const r = await fix('We are carbon neutral. Lumora Pay has a SOC 2 Type II report.');
     expect(r.text).toBe('Lumora Pay has a SOC 2 Type II report.');
     expect(r.statusAfter).toBe('PASS');
+  });
+
+  it('fixes only the prohibited clause of the demo copy and keeps the approved AES-256 clause', async () => {
+    const r = await fix(DEMO_COPY);
+    expect(r.text).toContain('Lumora Pay has a SOC 2 Type II report and protects your money with AES-256 encryption at rest and in transit.');
+    expect(r.text).toContain('Lumora Pay reconciles payouts up to 40% faster than manual reconciliation.');
+    expect(r.text).not.toMatch(/FX hedging|SOC 2 certified/);
+    expect(r.changes.find((c) => c.claimKey === 'CLM-1').from).toBe('Lumora Pay is SOC 2 certified');
+    expect(r.statusBefore).toBe('BLOCKED');
+    expect(r.statusAfter).toBe('PASS');
+    expect((await svc.check({ text: r.text, now: DEMO_NOW })).findings.map((f) => f.claimKey)).toContain('CLM-5');
+  });
+
+  it('splices a leading or trailing prohibited clause when the approved wording keeps its subject', async () => {
+    const a = await fix('Lumora Pay is SOC 2 compliant and protects your money with AES-256 encryption at rest and in transit.');
+    expect(a.text).toBe('Lumora Pay has a SOC 2 Type II report and protects your money with AES-256 encryption at rest and in transit.');
+    expect(a.statusAfter).toBe('PASS');
+    const b = await fix('Customer data is encrypted at rest with AES-256, and Lumora Pay is SOC 2 certified.');
+    expect(b.text).toBe('Customer data is encrypted at rest with AES-256, and Lumora Pay has a SOC 2 Type II report.');
+    expect(b.statusAfter).toBe('PASS');
+  });
+
+  it('falls back to the whole sentence when the subject would change', async () => {
+    const r = await fix('We are SOC 2 certified and protect your money with AES-256 encryption at rest and in transit.');
+    expect(r.text).toBe('Lumora Pay has a SOC 2 Type II report.');
+    expect(r.statusAfter).toBe('PASS');
+  });
+
+  it('starts a new sentence when replacement wording for a trailing clause has no shared subject', async () => {
+    const r = await fix('Lumora Pay has a SOC 2 Type II report, and it is the best payments platform for global finance teams.');
+    expect(r.text).toBe('Lumora Pay has a SOC 2 Type II report. Rated 4.8 out of 5 on G2.');
+    expect(r.statusAfter).toBe('PASS');
+  });
+
+  it('judges two approved claims joined by "and" as two approvals, even when the second has its own "and"', async () => {
+    const r = await svc.check({ text: 'Lumora Pay has a SOC 2 Type II report and protects your money with AES-256 encryption at rest and in transit.', now: DEMO_NOW });
+    expect(r.status).toBe('PASS');
+    expect(r.findings.map((f) => f.claimKey)).toEqual(['CLM-1', 'CLM-5']);
   });
 
   it('drops a dangling ", and" when the last clause goes', async () => {

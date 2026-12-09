@@ -661,6 +661,10 @@ function checkFolded(text, claims, opts = {}) {
 }
 
 function residualFindings(seg, whole, judge, register, opts, ctx) {
+  if (whole.verdict === 'APPROVED') {
+    const pair = approvedPair(seg, judge, register, opts, ctx);
+    if (pair) return pair;
+  }
   const parts = splitLoose(seg).map((c) => ({ ...withRisks(c, opts.extraTerms || []), source: 'clause', extracted: true }));
   const partFindings = parts.length > 1 ? parts.map(judge).filter(Boolean) : [];
   const bad = partFindings.filter((f) => f.verdict !== 'APPROVED');
@@ -681,6 +685,34 @@ function residualFindings(seg, whole, judge, register, opts, ctx) {
     score: whole.score,
     confidence: 'low',
   }];
+}
+
+// Two approved claims joined by one "and" ("has a SOC 2 Type II report and protects your money
+// with AES-256 encryption at rest and in transit"), where the second claim has an "and" of its own,
+// so splitClauses cannot cut it. Try each "and" as the boundary; keep the cut only when both halves
+// are confident approved matches for different claims and together explain the whole sentence.
+function approvedPair(seg, judge, register, opts, ctx) {
+  if (seg.start == null) return null;
+  const text = seg.text;
+  const re = /\s*,?\s+and\s+/gi;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    const cut = [[0, m.index], [m.index + m[0].length, text.length]];
+    const parts = cut.map(([a, b]) => {
+      const raw = text.slice(a, b);
+      const lead = raw.length - raw.trimStart().length;
+      const t = raw.trim();
+      return { ...withRisks({ text: t, start: seg.start + a + lead, end: seg.start + a + lead + t.length }, opts.extraTerms || []), source: 'clause', extracted: false };
+    });
+    if (parts.some((p) => p.text.split(/\s+/).length < 3)) continue;
+    const fs = parts.map(judge);
+    if (!fs.every((f) => f && f.verdict === 'APPROVED' && f.claimKey && f.confidence === 'high')) continue;
+    if (fs[0].claimKey === fs[1].claimKey) continue;
+    const both = register.filter((c) => c.key === fs[0].claimKey || c.key === fs[1].claimKey);
+    if (unexplained(seg.text, both, ctx).any) continue;
+    return fs;
+  }
+  return null;
 }
 
 // Split on any "and", "with", "plus" or comma. Only used to look for a second claim inside a

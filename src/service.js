@@ -156,19 +156,33 @@ export function createService({ store, atl }) {
           changes.push({ verdict: f.verdict, from: f.text, to: replacement || '(removed)', claimKey: f.claimKey });
         }
       };
-      apply(res.findings.filter((f) => f.verdict !== 'APPROVED'), (f) => {
+      const pickFirst = (f) => {
         if (['STALE', 'EXPIRED', 'UNREGISTERED'].includes(f.verdict)) return '';
         if (f.suggestedText) return usable(f.claimKey) ? f.suggestedText : '';
         if (f.verdict === 'PROHIBITED') return '';
         return null; // NEEDS_REVIEW and friends without approved wording: a person decides
-      });
+      };
+      // A prohibited wording inside one clause of a longer sentence: edit only that clause, so the
+      // approved clauses around it survive. Anything unclear keeps the whole-sentence edit.
+      const narrow = async (f) => {
+        const replacement = pickFirst(f);
+        const span = clauseSpan(f, replacement);
+        if (!span) return f;
+        const candidate = tidy(spliceClean(f.text, span.start, span.end, replacement));
+        const sub = await svc.check({ ...args, extractedClaims: undefined, text: candidate, allowEmpty: true });
+        if (sub.status !== 'PASS') return f;
+        return { ...f, start: f.start + span.start, end: f.start + span.end, text: f.text.slice(span.start, span.end) };
+      };
+      const firstPass = [];
+      for (const f of res.findings.filter((x) => x.verdict !== 'APPROVED')) firstPass.push(await narrow(f));
+      apply(firstPass, pickFirst);
       out = tidy(out);
       let after = await svc.check({ ...args, text: out, allowEmpty: true });
       if (after.status === 'BLOCKED') {
         // One more pass: drop whatever is still blocked rather than hand back copy that cannot ship.
-        const firstPass = changes.length;
+        const madeBefore = changes.length;
         apply(after.findings.filter((f) => f.status === 'BLOCKED'), () => '');
-        if (changes.length > firstPass) {
+        if (changes.length > madeBefore) {
           out = tidy(out);
           after = await svc.check({ ...args, text: out, allowEmpty: true });
         }
@@ -933,15 +947,24 @@ export function spliceClean(text, start, end, replacement) {
   let after = text.slice(end);
   const original = text.slice(start, end);
   const atSentenceStart = !before.trim() || /[.!?:]\s*$|\n\s*$/.test(before);
+  const CONNECTOR_END = /(?:\s*,\s*(?:and|while|plus|but|with)?|\s*;|\s+(?:and|with|plus))\s*$/i;
+  const JOIN_END = /(?:\s*,\s*(?:and|while|plus|but)|\s*;|\s+(?:and|plus))\s*$/i; // a conjunction, not a bare comma
+  const atSentenceEnd = /^[ \t]*(?:[.!?]|\r?\n|$)/.test(after);
   if (replacement) {
     let r = String(replacement).trim();
     if (!/[.!?]$/.test(r) && /[.!?]$/.test(original.trim())) r += original.trim().slice(-1);
+    if (!atSentenceStart && atSentenceEnd && JOIN_END.test(before) && !sameSubject(original, r)) {
+      // "X, and it is the best platform." -> "X. Rated 4.8 out of 5 on G2." Wording that does not
+      // keep the clause's subject would otherwise hang off X's subject ("X, and rated 4.8 ...").
+      const term = /([.!?])$/.exec(original.trim()) || /^[ \t]*([.!?])/.exec(after);
+      before = `${before.replace(JOIN_END, '')}${term ? term[1] : '.'} `;
+      return before + r.charAt(0).toUpperCase() + r.slice(1) + after;
+    }
     if (!atSentenceStart) r = lowerFirst(r, text);
     return before + r + after;
   }
-  const CONNECTOR_END = /(?:\s*,\s*(?:and|while|plus|but|with)?|\s*;|\s+(?:and|with|plus))\s*$/i;
   const CONNECTOR_START = /^\s*(?:,\s*(?:and|while|plus|but|with)\s+|;\s*|(?:and|with|plus)\s+)/i;
-  if (/^[ \t]*(?:[.!?]|\r?\n|$)/.test(after) && CONNECTOR_END.test(before) && !atSentenceStart) {
+  if (atSentenceEnd && CONNECTOR_END.test(before) && !atSentenceStart) {
     // "X, and [removed]." -> "X."
     before = before.replace(CONNECTOR_END, '');
     const term = /([.!?])\s*$/.exec(original);
@@ -975,6 +998,54 @@ function lowerFirst(s, context) {
   if (new RegExp(`[a-z,;]\\s+${word}\\b`).test(`${context} ${s}`)) return s;
   return word.toLowerCase() + s.slice(word.length);
 }
+
+// Where, inside a flagged sentence, the clause holding its one prohibited wording starts and ends
+// (offsets into f.text), or null when the edit should cover the whole sentence. Only a leading or a
+// trailing clause qualifies, cut at ", and", "; " or a bare "and". A replacement must open with the
+// same subject as the clause it replaces, because the clause after it may lean on that subject
+// ("Lumora Pay is SOC 2 certified and protects ...") and a bare fragment would join the wrong one.
+// A leading clause is never dropped; a trailing one may be.
+export function clauseSpan(f, replacement) {
+  if (!f || f.verdict !== 'PROHIBITED' || !f.matched || replacement === null || replacement === undefined) return null;
+  if (f.start === null || f.start === undefined || (f.prohibitedMatches || []).length > 1) return null;
+  const text = String(f.text || '');
+  const lower = text.toLowerCase();
+  const needle = String(f.matched).toLowerCase();
+  const idx = lower.indexOf(needle);
+  if (!needle || idx < 0 || lower.indexOf(needle, idx + 1) >= 0) return null;
+  const re = /\s*,\s+(?:and|but|while|plus)\s+|;\s+|\s+and\s+/gi;
+  const bounds = [];
+  let m;
+  while ((m = re.exec(text)) !== null) bounds.push({ from: m.index, to: m.index + m[0].length, mark: m[0] });
+  const before = bounds.filter((b) => b.to <= idx);
+  const after = bounds.filter((b) => b.from >= idx + needle.length);
+  const words = (s) => s.trim().split(/\s+/).filter((w) => /[a-z0-9]/i.test(w));
+  if (!before.length && after.length) {
+    if (!replacement) return null;
+    const end = after[0].from;
+    if (words(text.slice(after[0].to)).length < 3) return null;
+    if (!after[0].mark.includes(';') && !sameSubject(text.slice(0, end), replacement)) return null;
+    return { start: 0, end };
+  }
+  if (before.length && !after.length) {
+    const last = before[before.length - 1];
+    if (words(text.slice(0, last.from)).length < 3) return null;
+    if (replacement && !sameSubject(text.slice(last.to), replacement)) return null;
+    return { start: last.to, end: text.length };
+  }
+  return null;
+}
+
+// The approved wording keeps the clause's subject: it opens with the same two words, or with the
+// same proper noun ("Lumora ...").
+function sameSubject(clause, replacement) {
+  const a = words2(clause);
+  const b = words2(replacement);
+  if (!a.length || !b.length || a[0] !== b[0]) return false;
+  if (a.length > 1 && b.length > 1 && a[1] === b[1]) return true;
+  return /^[A-Z]/.test(clause.trim()) && !/^(?:the|a|an|our|your|their|this|that|it|its|we|they|you)$/.test(a[0]);
+}
+function words2(s) { return String(s).trim().split(/\s+/).slice(0, 2).map((w) => w.toLowerCase().replace(/[^a-z0-9-]/g, '')); }
 
 function tidy(t) {
   return t
