@@ -280,8 +280,8 @@ function SettingsTab({ call, reload, onSettings }) {
 
   const importPage = async () => {
     const id = (/pages\/(\d+)/.exec(pageId) || [null, pageId])[1];
-    const r = await run('importFromPage', { pageId: id }, { success: (res) => `Imported ${res.created.length} draft claim(s)` });
-    if (r != null) done(`Imported ${r.created.length} draft claim(s) from "${r.page.title}" v${r.page.version}${r.skipped.length ? `, ${r.skipped.length} already registered` : ''}.`);
+    const r = await run('importFromPage', { pageId: id }, { success: (res) => `Imported ${res.created.length} draft ${res.created.length === 1 ? "claim" : "claims"}` });
+    if (r != null) done(`Imported ${r.created.length} draft ${r.created.length === 1 ? "claim" : "claims"} from "${r.page.title}" v${r.page.version}${r.skipped.length ? `, ${r.skipped.length} already registered` : ''}.`);
   };
   const sync = async () => {
     const r = await run('syncRegister', {}, { success: 'Sync finished' });

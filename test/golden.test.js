@@ -262,7 +262,7 @@ describe('document level', () => {
     expect(res.findings[0].suggestedText).toBeNull();
     expect(res.status).toBe('FIX');
     expect(res.needsReview).toBe(1);
-    expect(res.summary).toMatch(/need a person/);
+    expect(res.summary).toMatch(/needs? a person/);
   });
 
   it('vague speed claim near a numeric claim needs review', () => {

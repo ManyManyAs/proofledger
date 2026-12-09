@@ -313,7 +313,7 @@ export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs 
               issueType: settings.recallIssueType || 'Task',
               summary: `Renew evidence: ${c.key} expires on ${c.expiresAt.slice(0, 10)}. "${truncate(c.canonical, 80)}"`,
               description: [
-                `ProofLedger claim ${c.key} expires in ${days} day(s), on ${c.expiresAt.slice(0, 10)}.`,
+                `ProofLedger claim ${c.key} expires in ${days} ${days === 1 ? 'day' : 'days'}, on ${c.expiresAt.slice(0, 10)}.`,
                 `Approved wording: ${c.canonical}`,
                 `Evidence: ${(c.evidence && (c.evidence.label || c.evidence.url)) || 'none recorded'}`,
                 c.owner ? `Owner: ${c.owner}` : null,

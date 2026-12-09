@@ -747,8 +747,8 @@ export function summarize(findings, register = []) {
     registerSize: register.length,
     needsReview: review,
     summary: status === 'PASS'
-      ? (findings.length ? `PASS: ${findings.length} claim(s), all approved.` : 'PASS: no claims recognised. ProofLedger only knows the claims in the register and its risk terms, so a person still owns the final read.')
-      : `${status}: ${Object.entries(counts).filter(([k]) => k !== 'APPROVED').map(([k, v]) => `${v} ${k}`).join(', ')}.${review ? ` ${review} sentence(s) need a person to decide.` : ''}`,
+      ? (findings.length ? `PASS: ${findings.length === 1 ? '1 claim, approved' : `${findings.length} claims, all approved`}.` : 'PASS: no claims recognised. ProofLedger only knows the claims in the register and its risk terms, so a person still owns the final read.')
+      : `${status}: ${Object.entries(counts).filter(([k]) => k !== 'APPROVED').map(([k, v]) => `${v} ${k}`).join(', ')}.${review ? ` ${review === 1 ? '1 sentence needs' : `${review} sentences need`} a person to decide.` : ''}`,
   };
 }
 
