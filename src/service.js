@@ -43,6 +43,7 @@ export function createService({ store, atl }) {
         extractedClaims: parseList(extractedClaims),
         now,
         extraTerms: settings.customTerms || [],
+        ...(Array.isArray(settings.brandTerms) && settings.brandTerms.length ? { brandTerms: settings.brandTerms } : {}),
       });
       if (settings.blockOnUnregistered && res.counts.UNREGISTERED) {
         // The findings carry the raised status too, so the gate and recordPublication can list them.
