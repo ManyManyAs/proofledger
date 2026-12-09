@@ -119,7 +119,7 @@ describe('workflow gate', () => {
     expect(msg).toContain('CLM-1 (STALE), CLM-14 (EXPIRED), 1 unregistered claim');
     expect(msg).not.toContain('CLM-2');
     expect(msg).toContain('"Claims check" panel');
-    expect(msg).not.toMatch(/[–—]/);
+    expect(msg).not.toMatch(new RegExp(`[${String.fromCharCode(0x2013, 0x2014)}]`));
   });
 
   it('still reads well with no keyed findings', () => {
