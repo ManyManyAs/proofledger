@@ -3,17 +3,50 @@
 
 import { containsNormalized } from './engine/normalize.js';
 
+// Named entities Confluence storage format commonly uses. Dashes and curly quotes are folded to
+// plain ASCII so a quote typed on a keyboard still matches the page.
+const NAMED = {
+  nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ', ndash: '-', mdash: '-', minus: '-', hellip: '...',
+  ldquo: '"', rdquo: '"', bdquo: '"', quot: '"', lsquo: "'", rsquo: "'", sbquo: "'", apos: "'", prime: "'",
+  lt: '<', gt: '>', amp: '&', copy: '\u00a9', reg: '\u00ae', trade: '\u2122', euro: '\u20ac', pound: '\u00a3',
+  deg: '\u00b0', middot: '\u00b7', bull: '\u2022', times: '\u00d7', plusmn: '\u00b1', laquo: '"', raquo: '"',
+  aacute: '\u00e1', agrave: '\u00e0', acirc: '\u00e2', auml: '\u00e4', atilde: '\u00e3', aring: '\u00e5',
+  eacute: '\u00e9', egrave: '\u00e8', ecirc: '\u00ea', euml: '\u00eb', iacute: '\u00ed', igrave: '\u00ec',
+  icirc: '\u00ee', iuml: '\u00ef', oacute: '\u00f3', ograve: '\u00f2', ocirc: '\u00f4', ouml: '\u00f6',
+  otilde: '\u00f5', oslash: '\u00f8', uacute: '\u00fa', ugrave: '\u00f9', ucirc: '\u00fb', uuml: '\u00fc',
+  ntilde: '\u00f1', ccedil: '\u00e7', szlig: '\u00df', aelig: '\u00e6', yacute: '\u00fd', yuml: '\u00ff',
+  Aacute: '\u00c1', Agrave: '\u00c0', Auml: '\u00c4', Eacute: '\u00c9', Egrave: '\u00c8', Ouml: '\u00d6',
+  Uuml: '\u00dc', Ntilde: '\u00d1', Ccedil: '\u00c7', Oslash: '\u00d8', Aring: '\u00c5',
+};
+
+// Code points folded the same way as the named entities above.
+const FOLD = { 0xa0: ' ', 0x2002: ' ', 0x2003: ' ', 0x2009: ' ', 0x2013: '-', 0x2014: '-', 0x2212: '-', 0x2026: '...',
+  0x201c: '"', 0x201d: '"', 0x201e: '"', 0x2018: "'", 0x2019: "'", 0x201a: "'" };
+
+function fromCodePoint(n) {
+  if (FOLD[n]) return FOLD[n];
+  try { return String.fromCodePoint(n); } catch { return ''; }
+}
+
+export function decodeEntities(s) {
+  return String(s).replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*);/gi, (m, e) => {
+    if (e[0] === '#') return fromCodePoint(e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
+    return Object.prototype.hasOwnProperty.call(NAMED, e) ? NAMED[e] : m;
+  });
+}
+
+// Inline tags join text without a break ("99.<span>95</span>%" is "99.95%"); block tags end a line.
+const INLINE = 'span|strong|em|b|i|a|code|u|s|sup|sub|mark|small|abbr|del|ins|font|ac:link|ri:[a-z-]+|ac:plain-text-link-body|ac:link-body';
+const INLINE_RE = new RegExp(`</?(?:${INLINE})(?:\\s[^>]*)?/?>`, 'gi');
+
 export function htmlToText(html) {
-  return String(html || '')
+  const text = String(html || '')
     .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
-    .replace(/<br\s*\/?>|<\/(p|li|h[1-6]|tr|div)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;|&rsquo;|&lsquo;/g, "'")
+    .replace(/<br\s*\/?>|<\/(p|li|h[1-6]|tr|div|blockquote|pre)>/gi, '\n')
+    .replace(INLINE_RE, '')
+    .replace(/<[^>]+>/g, ' ');
+  return decodeEntities(text)
+    .replace(/[\u00a0\u2002\u2003\u2009]/g, ' ')
     .replace(/[ \t]+/g, ' ')
     .trim();
 }
@@ -125,11 +158,27 @@ export function createCascade({ store, atl, log = () => {} }) {
         .map((c) => c.evidence && c.evidence.pageId).filter(Boolean).map(String))];
       const out = [];
       for (const pageId of pageIds) {
-        const page = await atl.getPage(pageId);
-        const seen = await store.backend.get('meta', `pagever:${pageId}`);
-        if (page && seen && seen.version === page.version) continue;
-        const res = await this.onPageUpdated(pageId);
-        out.push({ pageId, version: page ? page.version : null, changed: res.filter((r) => r.changed).map((r) => r.claimKey) });
+        // One unreadable page (restricted, 403, timeout) must not stop the others from being checked.
+        try {
+          const page = await atl.getPage(pageId);
+          const seen = await store.backend.get('meta', `pagever:${pageId}`);
+          if (page && seen && seen.version === page.version) continue;
+          const res = await this.onPageUpdated(pageId);
+          out.push({ pageId, version: page ? page.version : null, changed: res.filter((r) => r.changed).map((r) => r.claimKey) });
+          await store.backend.delete('meta', `pageerr:${pageId}`);
+        } catch (e) {
+          const error = String((e && e.message) || e).slice(0, 300);
+          log(`evidence page ${pageId} unreadable: ${error}`);
+          out.push({ pageId, error });
+          // Log once per distinct error, not every 5 minutes.
+          const prev = await store.backend.get('meta', `pageerr:${pageId}`);
+          if (!prev || prev.error !== error) {
+            await store.backend.set('meta', `pageerr:${pageId}`, { error });
+            for (const c of await store.claimsByPage(pageId)) {
+              await store.logEvent(c.key, 'evidence:unreadable', { pageId, error }, 'cascade');
+            }
+          }
+        }
       }
       return out;
     },

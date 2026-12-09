@@ -43,6 +43,11 @@ export function createAtlassian() {
         headers: { Accept: 'application/json' },
       });
       if (res.status === 404) return null;
+      if (res.status === 401 || res.status === 403) {
+        const err = new Error(`ProofLedger cannot read Confluence page ${pageId} (${res.status}). Check the page restrictions, or that the app has access to its space.`);
+        err.status = res.status;
+        throw err;
+      }
       const p = await json(res, 'get page');
       // Trashed / archived pages no longer back a claim.
       if (p.status && p.status !== 'current') return null;
