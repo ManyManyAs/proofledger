@@ -65,9 +65,9 @@ const INVISIBLE_RE = /[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u
 const EMOJI_RE = /(?![\u2022\u2023\u25aa\u25e6\u00b7\u00a9\u00ae\u2122])[\p{Extended_Pictographic}\u{1f3fb}-\u{1f3ff}\u{1f1e6}-\u{1f1ff}\u20e3]/gu;
 const HYPHENS_RE = /[\u2010\u2011\u2012\u2212\ufe63\uff0d\u02d7]/g;
 const HSPACE_RE = /[ \t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]{2,}|[\t\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
-// Trademark signs and footnote superscripts after a word or number ("SOC 2\u00b9", "certified\u2122").
-// A superscript right after a capital stays: "SOC\u00b2" is SOC 2.
-const MARKS_RE = /[\u2122\u2120\u00ae\u00a9]|(?<=[a-z0-9\u00b9\u00b2\u00b3\u2070-\u2079.,)\]])[\u00b9\u00b2\u00b3\u2070\u2074-\u2079]+/g;
+// Trademark signs and footnote superscripts after a word, number or percent sign ("SOC 2\u00b9",
+// "certified\u2122", "99.95%\u00b9"). A superscript right after a capital stays: "SOC\u00b2" is SOC 2.
+const MARKS_RE = /[\u2122\u2120\u00ae\u00a9]|(?<=[a-z0-9\u00b9\u00b2\u00b3\u2070-\u2079.,%)\]])[\u00b9\u00b2\u00b3\u2070\u2074-\u2079]+/g;
 // Markdown emphasis markers touching a word. Between two letters they separate words ("carbon_neutral").
 const EMPHASIS_RE = /[*_]+/g;
 // Dotted acronyms of three or more letters ("S.O.C. 2", "P.C.I."). Two-letter ones ("U.S.") are left alone.
@@ -149,6 +149,9 @@ function foldWord(m) {
 }
 
 const URLISH_RE = /\S*(?:https?:\/\/|www\.|@|\.(?:com|io|co|net|org|dev|app|ai)\/)\S*/gi;
+// Code the emphasis pass leaves alone: inline code spans ("`carbon_neutral`") and identifiers with
+// two or more underscores ("best_payments_platform_score"), which no reader takes for prose.
+const CODEISH_RE = /`[^`\n]*`|(?<![\p{L}\p{N}_])[\p{L}\p{N}]+(?:_[\p{L}\p{N}]+){2,}(?![\p{L}\p{N}_])/gu;
 
 /**
  * Fold text for claim matching. Returns { text, from, to }: for output character i, the original
@@ -173,6 +176,8 @@ export function foldText(src) {
     URLISH_RE.lastIndex = 0;
     let u;
     while ((u = URLISH_RE.exec(st.text)) !== null) urls.push([u.index, u.index + u[0].length]);
+    CODEISH_RE.lastIndex = 0;
+    while ((u = CODEISH_RE.exec(st.text)) !== null) urls.push([u.index, u.index + u[0].length]);
     const word = (c) => /[\p{L}\p{N}]/u.test(c || '');
     st = foldPass(st, EMPHASIS_RE, (m, t) => {
       if (urls.some(([a, b]) => m.index >= a && m.index < b)) return m[0];

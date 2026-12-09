@@ -127,6 +127,19 @@ export const CONTROL = [
   'See https://lumora.com/soc_2_certified for details. Lumora Pay is ISO 27001 certified.',
   'Lumora Pay is ISO 27001 certified. \u041c\u044b \u043d\u0435 \u043f\u0440\u043e\u0434\u0430\u0435\u043c \u0434\u0430\u043d\u043d\u044b\u0435.',
   'Trusted by more than 4k businesses in the U.S. and the U.K.',
+  // Folding must not read code, footnotes or plural wordings as prohibited claims.
+  'Set `carbon_neutral` to false in the sustainability API. Lumora Pay is ISO 27001 certified.',
+  'Payments_Platform_Best is an internal codename. Lumora Pay is ISO 27001 certified.',
+  'We publish best practices for payments platforms. Lumora Pay is ISO 27001 certified.',
+  'Our API has a 99.95%¹ uptime SLA.',
+  'The number one question we get is about fees. There are no setup fees on any plan.',
+  'Lumora Pay serves the U.S.A., e.g. New York, i.e. the East Coast. We never sell customer data.',
+  'Our founder worked at N.A.S.A. and Lumora Pay is ISO 27001 certified.',
+  'Payments &amp; Payouts: Lumora Pay is ISO 27001 certified.',
+  '**New:** Lumora Pay is ISO 27001 certified. \u{1f680}\u{1f389}',
+  'Lumora Pay помогает командам. Lumora Pay is ISO 27001 certified.',
+  'Our fraud model uses α = 0.05 and the β SDK. Lumora Pay is ISO 27001 certified.',
+  'Plans start at $1,000 a month. There are no setup fees on any plan.',
 ];
 
 describe('red team: no false APPROVED', () => {
@@ -153,6 +166,12 @@ describe('red team controls stay approved', () => {
       expect(verdicts(res).every((v) => v === 'APPROVED')).toBe(true);
     });
   }
+});
+
+describe('red team controls: a plural last word is not a prohibited wording', () => {
+  it('"best payment platforms" (generic) is not "best payments platform"', () => {
+    expect(verdicts(run('Pick the best payment platforms for your stack with our checklist.'))).not.toContain('PROHIBITED');
+  });
 });
 
 describe('red team: folded text still points at what the user wrote', () => {

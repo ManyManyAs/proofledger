@@ -382,7 +382,9 @@ function findProhibited(seg, claims) {
   let ctCache = null;
   const clauseToks = () => (ctCache || (ctCache = clauseTokens(seg.text)));
   let looseCache = null;
-  const looseTokens = () => (looseCache || (looseCache = rawTokens(String(seg.text || '').replace(/([A-Za-z])-(?=[A-Za-z])/g, '$1')).map(singular)));
+  let looseRawCache = null;
+  const looseRaw = () => (looseRawCache || (looseRawCache = rawTokens(String(seg.text || '').replace(/([A-Za-z])-(?=[A-Za-z])/g, '$1'))));
+  const looseTokens = () => (looseCache || (looseCache = looseRaw().map(singular)));
   const hits = [];
   for (const claim of claims) {
     for (const pv of claim.prohibitedVariants || []) {
@@ -394,11 +396,17 @@ function findProhibited(seg, claims) {
       if (idx < 0) {
         // Spelling variants of the same wording: "un-hackable" for "unhackable", "hallucinationfree"
         // for "hallucination-free", "best payment platform" for "best payments platform".
+        // The words must be adjacent, and a plural last word does not stand for a singular one:
+        // "best practices for payments platforms" and "the best payment platforms for your stack"
+        // are not "best payments platform".
         const loose = looseTokens();
         const lv = vt.map(singular);
-        let li = variantIndex(loose, lv);
-        if (li < 0 && lv.length > 1) li = loose.indexOf(lv.join(''));
+        let li = variantIndex(loose, lv, 0);
+        let end = li + lv.length - 1;
+        if (li < 0 && lv.length > 1) end = li = loose.indexOf(lv.join(''));
         if (li < 0) continue;
+        const lastV = vt.length > 1 && li === end && lv.length > 1 ? vt.join('') : vt[vt.length - 1];
+        if (singular(lastV) === lastV && looseRaw()[end] !== lastV && singular(looseRaw()[end]) !== looseRaw()[end]) continue;
         const negated = !vt.some((w) => NEGATORS.has(w)) && loose.slice(Math.max(0, li - 4), li).some((w) => NEGATORS.has(w));
         hits.push({ claim, variant: typeof pv === 'string' ? { text: pv } : pv, negated });
         continue;
