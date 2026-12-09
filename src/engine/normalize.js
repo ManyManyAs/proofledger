@@ -24,6 +24,9 @@ const SYNONYMS = [
   [/\bend[- ]to[- ]end\b/g, 'e2e'],
   [/\breal[- ]time\b/g, 'realtime'],
   [/\b(?:customers|businesses|companies|merchants|clients)\b/g, 'customers'],
+  // "No hidden charges" and "zero hidden costs" are the same promise as "no hidden fees".
+  [/\bhidden (?:charges|costs)\b/g, 'hidden fees'],
+  [/\b(?:zero|without(?: any)?) hidden fees\b/g, 'no hidden fees'],
 ];
 
 const STOPWORDS = new Set([
@@ -115,29 +118,119 @@ export function containsNormalized(haystack, needle) {
   return ` ${normalize(haystack)} `.includes(` ${n} `);
 }
 
+// Web addresses. Dots, slashes and words inside a URL are not sentence ends or claims
+// ("lumora.com/soc-2-certified" is a link, not a SOC 2 claim). Trailing punctuation stays outside.
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"'()[\]]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|io|co|net|org|dev|app|ai|eu|uk|de|fr|so|me)\/[^\s<>"'()[\]]*/gi;
+export function urlSpans(text) {
+  const src = String(text || '');
+  const out = [];
+  URL_RE.lastIndex = 0;
+  let m;
+  while ((m = URL_RE.exec(src)) !== null) {
+    const raw = m[0].replace(/[.,!?;:]+$/, '');
+    if (raw) out.push([m.index, m.index + raw.length]);
+  }
+  return out;
+}
+
+// Replace URLs with spaces of the same length, so character offsets stay valid.
+export function maskUrls(text) {
+  const src = String(text || '');
+  if (!/[./]/.test(src)) return src;
+  const spans = urlSpans(src);
+  if (!spans.length) return src;
+  let out = '';
+  let last = 0;
+  for (const [a, b] of spans) { out += src.slice(last, a) + ' '.repeat(b - a); last = b; }
+  return out + src.slice(last);
+}
+
+// Abbreviations that never end a sentence ("e.g. Stripe", "vs. manual", "Dr. Ortiz", "Fig. 2").
+const ABBR_NEVER = new Set(['e.g', 'i.e', 'eg', 'ie', 'vs', 'approx', 'incl', 'excl', 'cf', 'viz', 'mr', 'mrs', 'dr', 'prof', 'fig', 'figs', 'ca', 'resp', 'dept', 'esp', 'min', 'max', 'avg', 'est', 'no', 'nos', 'vol', 'ref', 'p', 'pp']);
+// Abbreviations that may end a sentence: split only when a capitalised word follows ("Acme Inc. is" stays whole).
+const ABBR_SOFT = new Set(['etc', 'inc', 'ltd', 'corp', 'co', 'llc', 'plc', 'gmbh', 'al', 'jr', 'sr', 'st', 'bros']);
+// Bullet, numbered-list, heading and quote markers at the start of a line.
+const LINE_MARKER = /^(?:[ \t]*(?:#{1,6}[ \t]+|>[ \t]*|[-*+\u2022\u25aa\u25e6\u2023\u2043\u2013][ \t]+|\(?\d{1,3}[.)][ \t]+|\(?[a-z][.)][ \t]+|\[[ xX]\][ \t]+))+/;
+const INLINE_BULLET = /[\u2022\u25aa\u25e6\u2023\u00b7]/;
+
+function wordBefore(src, i) {
+  let j = i;
+  while (j > 0 && /[A-Za-z.]/.test(src[j - 1])) j--;
+  return src.slice(j, i).replace(/^\.+/, '');
+}
+
+// Is the "." at i part of an abbreviation, a decimal, an initial or a list number, not a sentence end?
+function abbreviationAt(src, i, lineStart) {
+  const w = wordBefore(src, i);
+  const lw = w.toLowerCase();
+  let k = i + 1;
+  while (k < src.length && /[ \t]/.test(src[k])) k++;
+  const next = src[k] || '';
+  // "1." or "a." alone at the start of a line is a list number, handled as a marker.
+  if (/^\s*(?:\d{1,3}|[a-z])$/i.test(src.slice(lineStart, i))) return true;
+  if (!w) return false;
+  if (ABBR_NEVER.has(lw)) return lw === 'no' || lw === 'nos' || lw === 'p' || lw === 'pp' || lw === 'min' || lw === 'max' ? /\d/.test(next) : true;
+  // Single capital initial ("J. Smith"), but not the pronoun "I".
+  if (/^[A-Z]$/.test(w) && w !== 'I') return /[A-Z]/.test(next);
+  // Dotted acronyms ("U.S.", "e.u."): keep going unless a capitalised word follows.
+  if (/^(?:[a-z]\.)+[a-z]$/i.test(w)) return !/[A-Z]/.test(next);
+  if (ABBR_SOFT.has(lw)) return !/[A-Z]/.test(next);
+  return false;
+}
+
 // Split into sentences, keeping character offsets into the original text.
-// A sentence ends at [.!?]+ followed by whitespace/end, or at a newline. "99.95%" and "TLS 1.2+" stay intact.
+// A sentence ends at [.!?]+ followed by whitespace/end, at an inline bullet, or at a line break.
+// "99.95%", "TLS 1.2+", URLs and abbreviations stay intact. Bullet, number and heading markers are
+// left out of the sentence. A long line that stops mid-sentence and continues in lower case on the
+// next line ("... is SOC 2\ncertified") is one sentence, as in hard-wrapped text pasted from docs.
 export function splitSentences(text) {
   const src = String(text || '');
   const out = [];
+  const urls = urlSpans(src);
+  const inUrl = (i) => urls.some(([a, b]) => i >= a && i < b);
   let start = 0;
+  let lineStart = 0;
   const push = (from, to) => {
-    const raw = src.slice(from, to);
+    let raw = src.slice(from, to);
+    const atLineStart = /^[ \t]*$/.test(src.slice(src.lastIndexOf('\n', from - 1) + 1, from));
+    const marker = atLineStart ? raw.match(LINE_MARKER) : null;
+    let off = 0;
+    if (marker) { off = marker[0].length; raw = raw.slice(off); }
     const lead = raw.length - raw.trimStart().length;
     const trimmed = raw.trim();
-    if (trimmed.length >= 2) out.push({ text: trimmed, start: from + lead, end: from + lead + trimmed.length });
+    if (trimmed.length >= 2 && /[A-Za-z0-9]/.test(trimmed)) out.push({ text: trimmed, start: from + off + lead, end: from + off + lead + trimmed.length });
   };
   for (let i = 0; i < src.length; i++) {
     const ch = src[i];
-    if (ch === '\n') { push(start, i); start = i + 1; continue; }
+    if (ch === '\n') {
+      const before = src.slice(start, i).trimEnd();
+      const nextLine = src.slice(i + 1).match(/^[ \t]*([^\n]*)/)[1];
+      const line = src.slice(lineStart, i);
+      // Short lines are usually list items or table cells, not wrapped prose, unless they end on a
+      // word that cannot end a sentence ("... and", "... is").
+      const wrapped = line.trim().length >= 40 || /\b(?:and|or|but|the|a|an|of|to|in|on|for|with|by|is|are|was|be|our|your|its|than|from|at)$/i.test(before);
+      const joins = before && wrapped && !/[.!?:;]["')\]]*$/.test(before) && !/^\s*#/.test(line)
+        && /^[a-z]/.test(nextLine) && !LINE_MARKER.test(nextLine);
+      if (joins) { lineStart = i + 1; continue; }
+      push(start, i);
+      start = i + 1;
+      lineStart = i + 1;
+      continue;
+    }
+    if (INLINE_BULLET.test(ch) && i > start && !/^[ \t]*$/.test(src.slice(lineStart, i))) {
+      push(start, i);
+      start = i + 1;
+      continue;
+    }
     if (ch === '.' || ch === '!' || ch === '?') {
+      if (inUrl(i)) continue;
       let j = i;
       while (j + 1 < src.length && /[.!?]/.test(src[j + 1])) j++;
+      // Closing quotes and brackets belong to the sentence they end.
+      while (j + 1 < src.length && /["')\]\u201d\u2019]/.test(src[j + 1])) j++;
       const next = src[j + 1];
       if (next === undefined || /\s/.test(next)) {
-        // Don't split after common abbreviations like "e.g." or "vs."
-        const prev = src.slice(Math.max(start, i - 4), i).toLowerCase();
-        if (ch === '.' && /(?:^|\s)(?:e\.g|i\.e|vs|no|inc|approx)$/.test(prev)) { i = j; continue; }
+        if (ch === '.' && j === i && abbreviationAt(src, i, lineStart)) { continue; }
         push(start, j + 1);
         start = j + 1;
       }
