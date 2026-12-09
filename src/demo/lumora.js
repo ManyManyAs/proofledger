@@ -130,7 +130,8 @@ export const LUMORA_CLAIMS = [
     key: 'CLM-16', category: 'privacy', status: 'approved', approver: 'Dana Ortiz (Legal)', owner: 'Privacy',
     canonical: 'EU customer data is stored in EU data centers',
     aliases: ['EU data residency', 'data stored in the EU', 'EU-hosted data'],
-    prohibitedVariants: [], channels: [], expiresAt: null,
+    // Expires 10 days after DEMO_NOW, so the renewal task shows up on a demo reset (see demoClaims).
+    prohibitedVariants: [], channels: [], expiresAt: '2026-12-20T00:00:00Z',
     evidence: ev('Data Residency', 'Customers on EU accounts have their data stored in Frankfurt and Dublin.'),
   },
   {
@@ -206,3 +207,35 @@ export const LUMORA_CLAIMS = [
 ];
 
 export const DEMO_NOW = '2026-12-10T12:00:00Z';
+
+// A fake colleague, so a single judge can approve a claim someone else asked for.
+export const DEMO_REQUESTER = { id: 'demo-marcus-lee', name: 'Marcus Lee (Product Marketing)' };
+
+// Seeded waiting for approval, requested by the fake colleague above. Kept out of LUMORA_CLAIMS so
+// the golden tests run against the same 25 claims.
+export const LUMORA_PENDING = [
+  {
+    key: 'CLM-26', category: 'availability', status: 'pending', approver: null, owner: 'Payments',
+    canonical: 'Apple Pay and Google Pay are available in Lumora hosted checkout',
+    aliases: ['Apple Pay and Google Pay in hosted checkout', 'hosted checkout supports Apple Pay and Google Pay'],
+    prohibitedVariants: [], channels: ['web', 'sales', 'email'], expiresAt: '2027-12-31T00:00:00Z',
+    createdBy: DEMO_REQUESTER.id, createdByName: DEMO_REQUESTER.name,
+    approvalRequest: { by: DEMO_REQUESTER.id, byName: DEMO_REQUESTER.name, at: DEMO_NOW, note: 'Needed for the hosted checkout launch page and sales deck.', from: 'draft' },
+    rationale: 'Launch page and sales deck for hosted checkout wallets.',
+    evidence: ev('Release notes: Hosted Checkout', 'Apple Pay and Google Pay are enabled by default in hosted checkout for all plans.'),
+  },
+];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// The demo register as seeded by Load demo / Reset demo: dates that matter for the walkthrough are
+// moved relative to `now`, so the renewal task and the pending request look fresh whenever it runs.
+export function demoClaims(now = new Date()) {
+  const t = new Date(now).getTime();
+  return [...LUMORA_CLAIMS, ...LUMORA_PENDING].map((c) => {
+    const out = structuredClone(c);
+    if (c.key === 'CLM-16') out.expiresAt = new Date(t + 10 * DAY_MS).toISOString();
+    if (out.approvalRequest) out.approvalRequest.at = new Date(t).toISOString();
+    return out;
+  });
+}
