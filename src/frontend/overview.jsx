@@ -124,10 +124,10 @@ export function OverviewTab({ call, claims, onOpen, refreshKey, reload, goTo }) 
               const d = daysUntil(e.expiresAt);
               return (
                 <Pressable key={e.key} xcss={row} onClick={() => onOpen(e.key)}>
-                  <Inline space="space.100" alignBlock="center" spread="space-between">
+                  <Stack space="space.050" alignInline="start">
+                    <Lozenge appearance={d != null && d <= 7 ? 'removed' : 'moved'}>{d != null ? `expires in ${d} day${d === 1 ? '' : 's'}` : fmtDate(e.expiresAt)}</Lozenge>
                     <Text>{e.key}: {e.canonical}</Text>
-                    <Lozenge appearance={d != null && d <= 7 ? 'removed' : 'moved'}>{d != null ? `${d} day${d === 1 ? '' : 's'}` : fmtDate(e.expiresAt)}</Lozenge>
-                  </Inline>
+                  </Stack>
                 </Pressable>
               );
             }) : <Text color="color.text.subtle">Nothing expires in the next 30 days.</Text>}
