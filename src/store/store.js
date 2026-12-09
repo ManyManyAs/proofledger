@@ -114,14 +114,16 @@ export function createStore(backend) {
     logEvent,
 
     async listClaims({ status, category } = {}) {
-      const rows = status ? await backend.queryEq(CLAIM, 'status', status) : await backend.all(CLAIM);
+      const st = status ? String(status).trim().toLowerCase() : null;
+      const cat = category ? String(category).trim().toLowerCase() : null;
+      const rows = st ? await backend.queryEq(CLAIM, 'status', st) : await backend.all(CLAIM);
       let claims = rows.map((r) => r.value.data);
-      if (category) claims = claims.filter((c) => c.category === category);
+      if (cat) claims = claims.filter((c) => c.category === cat);
       return claims.sort((a, b) => keyNum(a.key) - keyNum(b.key));
     },
 
     async getClaim(key) {
-      const row = await backend.get(CLAIM, String(key || '').toUpperCase());
+      const row = await backend.get(CLAIM, String(key || '').trim().toUpperCase());
       return row ? row.data : null;
     },
 

@@ -10,11 +10,13 @@ const SNAP_KEY = 'proofledger-register';
 const OUTBOX_KEY = 'proofledger-outbox';
 const CHUNK = 24000; // stay well below the content property size limit
 
+// Everything the engine reads, so the Confluence side gives the same verdicts as Jira.
 const CLAIM_FIELDS = ['key', 'canonical', 'status', 'category', 'aliases', 'prohibitedVariants', 'requiredQualifier',
-  'channels', 'expiresAt', 'approver', 'owner', 'evidence', 'updatedAt'];
+  'numbers', 'entities', 'channels', 'expiresAt', 'approver', 'owner', 'evidence', 'updatedAt'];
 
 export function buildSnapshot(claims, settings) {
-  const slim = claims.filter((c) => c.status !== 'retired').map((c) => {
+  // Retired claims stay in: copy that still uses their wording must be blocked on both sides.
+  const slim = claims.map((c) => {
     const o = {};
     for (const f of CLAIM_FIELDS) if (c[f] !== undefined && c[f] !== null) o[f] = c[f];
     return o;
@@ -116,9 +118,15 @@ export function createSnapshotStore(snapshot, { atl } = {}) {
   return {
     readOnly: true,
     async listClaims({ status, category } = {}) {
-      return claims.filter((c) => (!status || c.status === status) && (!category || c.category === category)).map((c) => ({ ...c }));
+      const st = status ? String(status).trim().toLowerCase() : null;
+      const cat = category ? String(category).trim().toLowerCase() : null;
+      return claims.filter((c) => (!st || c.status === st) && (!cat || c.category === cat)).map((c) => ({ ...c }));
     },
-    async getClaim(key) { const c = claims.find((x) => x.key === key); return c ? { ...c } : null; },
+    async getClaim(key) {
+      const k = String(key || '').trim().toUpperCase();
+      const c = claims.find((x) => x.key === k);
+      return c ? { ...c } : null;
+    },
     async claimsByPage(id) { return claims.filter((c) => c.evidence && String(c.evidence.pageId) === String(id)); },
     async claimsByJiraVersion(name) { return claims.filter((c) => c.evidence && c.evidence.jiraVersion === name); },
     async events() { return []; },
