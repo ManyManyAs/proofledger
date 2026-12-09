@@ -11,7 +11,17 @@
 // }
 
 import { normalize, tokens, containment, trigramSimilarity, containsNormalized, splitSentences, extractNumbers, unitsCompatible, baseValue, lowerIsBetter, unitDim, maskUrls } from './normalize.js';
-import { findRiskTerms, entitiesIn, guidanceFor } from './lexicon.js';
+import { findRiskTerms, entitiesIn, guidanceFor, insideDenied } from './lexicon.js';
+
+// Figures with a unit, minus those inside a phrase the sentence denies ("we do not guarantee 100%
+// uptime" states no figure). `risks` is the findRiskTerms result for the same text.
+function claimFigures(text, risks) {
+  return extractNumbers(text).filter((n) => n.unit && !insideDenied(risks, n.start, n.end));
+}
+function withRisks(seg, extraTerms) {
+  const risks = findRiskTerms(seg.text, extraTerms);
+  return { ...seg, risks, hasNumber: claimFigures(seg.text, risks).length > 0 };
+}
 
 export const VERDICTS = {
   APPROVED: { severity: 0, status: 'PASS' },
@@ -348,17 +358,38 @@ function variantIndex(sentTokens, varTokens, gap = 3) {
 
 // All prohibited variants in a segment. A variant right after a negation ("we are not SOC 2
 // certified") is flagged as negated: the copy denies the wording rather than claiming it.
+// The negation must govern the variant: it sits in the same clause, within four words, and is not
+// "not only" or "no other" (which strengthen the claim instead of denying it).
+const DENIERS = new Set([...NEGATORS, 'nobody', 'nothing', 'none', 'neither', 'nor']);
+const NEG_INTENSIFIERS = new Set(['only', 'just', 'merely', 'other', 'else', 'one']);
+const CLAUSE_MARK = 'qqclauseqq';
+function clauseTokens(text) {
+  return rawTokens(String(text || '').replace(/[,;:!?()\u2022]|\s[-\u2013\u2014]\s|\b(?:but|while|unlike|whereas|however)\b/gi, ` ${CLAUSE_MARK} `));
+}
+function deniedAt(ct, idx) {
+  let win = ct.slice(Math.max(0, idx - 4), idx);
+  const cut = win.lastIndexOf(CLAUSE_MARK);
+  if (cut >= 0) win = win.slice(cut + 1);
+  return win.some((w, i) => DENIERS.has(w) && !NEG_INTENSIFIERS.has(win[i + 1]));
+}
 function findProhibited(seg, claims) {
   const st = rawTokens(seg.text);
+  let ctCache = null;
+  const clauseToks = () => (ctCache || (ctCache = clauseTokens(seg.text)));
   const hits = [];
   for (const claim of claims) {
     for (const pv of claim.prohibitedVariants || []) {
       const text = typeof pv === 'string' ? pv : pv.text;
       if (!text) continue;
       const vt = rawTokens(text);
-      const idx = containsNormalized(seg.text, text) ? st.indexOf(vt[0]) : variantIndex(st, vt);
+      const exact = containsNormalized(seg.text, text);
+      const idx = exact ? st.indexOf(vt[0]) : variantIndex(st, vt);
       if (idx < 0) continue;
-      const negated = !vt.some((w) => NEGATORS.has(w)) && st.slice(Math.max(0, idx - 4), idx).some((w) => NEGATORS.has(w));
+      const ct = clauseToks();
+      const cidx = exact ? ct.indexOf(vt[0]) : variantIndex(ct, vt);
+      const negated = !vt.some((w) => NEGATORS.has(w)) && (cidx >= 0
+        ? deniedAt(ct, cidx)
+        : st.slice(Math.max(0, idx - 4), idx).some((w) => NEGATORS.has(w)));
       hits.push({ claim, variant: typeof pv === 'string' ? { text: pv } : pv, negated });
     }
   }
@@ -460,9 +491,7 @@ export function checkCopy(text, claims, opts = {}) {
   const segments = [];
   const scan = maskUrls(src);
   for (const s of splitSentences(scan)) {
-    const risks = findRiskTerms(s.text, opts.extraTerms || []);
-    const nums = extractNumbers(s.text).filter((n) => n.unit);
-    segments.push({ ...s, shown: src.slice(s.start, s.end), risks, hasNumber: nums.length > 0, source: 'text' });
+    segments.push({ ...withRisks(s, opts.extraTerms || []), shown: src.slice(s.start, s.end), source: 'text' });
   }
   for (const ec of opts.extractedClaims || []) {
     if (!ec || typeof ec !== 'string') continue;
@@ -475,8 +504,8 @@ export function checkCopy(text, claims, opts = {}) {
     }
     const ecScan = maskUrls(ec);
     segments.push({
-      text: ecScan, shown: ec, start: idx >= 0 ? idx : null, end: idx >= 0 ? idx + ec.length : null,
-      risks: findRiskTerms(ecScan), hasNumber: extractNumbers(ecScan).some((n) => n.unit), source: 'extracted', extracted: true,
+      ...withRisks({ text: ecScan }, []), shown: ec, start: idx >= 0 ? idx : null, end: idx >= 0 ? idx + ec.length : null,
+      source: 'extracted', extracted: true,
     });
   }
 
@@ -557,10 +586,7 @@ export function checkCopy(text, claims, opts = {}) {
     // A sentence can carry several claims ("3x faster, and FX hedging is live"). Judge its clauses
     // separately and keep them when they surface more than one finding.
     if (seg.source === 'text') {
-      const parts = splitClauses(seg).map((c) => ({
-        ...c, risks: findRiskTerms(c.text, opts.extraTerms || []),
-        hasNumber: extractNumbers(c.text).some((n) => n.unit), source: 'clause', extracted: false,
-      }));
+      const parts = splitClauses(seg).map((c) => ({ ...withRisks(c, opts.extraTerms || []), source: 'clause', extracted: false }));
       if (parts.length > 1) {
         const partFindings = parts.map(judge).filter(Boolean);
         const weakOk = !parts[0].weak || (partFindings.length === parts.length
@@ -589,10 +615,7 @@ export function checkCopy(text, claims, opts = {}) {
 }
 
 function residualFindings(seg, whole, judge, register, opts, ctx) {
-  const parts = splitLoose(seg).map((c) => ({
-    ...c, risks: findRiskTerms(c.text, opts.extraTerms || []),
-    hasNumber: extractNumbers(c.text).some((n) => n.unit), source: 'clause', extracted: true,
-  }));
+  const parts = splitLoose(seg).map((c) => ({ ...withRisks(c, opts.extraTerms || []), source: 'clause', extracted: true }));
   const partFindings = parts.length > 1 ? parts.map(judge).filter(Boolean) : [];
   const bad = partFindings.filter((f) => f.verdict !== 'APPROVED');
   if (whole.verdict !== 'APPROVED') {

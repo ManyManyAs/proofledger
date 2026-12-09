@@ -159,6 +159,9 @@ export async function buildIssueCheck(issue, svc) {
       verdict: f.verdict, status: f.status || null, claimKey: f.claimKey || null, text: f.text,
       why: f.why || null, suggestedText: f.suggestedText || null,
     })),
+    // The fixed copy covers the description; say so when a flagged claim sits in the summary.
+    summaryFlagged: Boolean(description) && (res.findings || []).some((f) => f.verdict !== 'APPROVED' && f.text
+      && String((issue.fields && issue.fields.summary) || '').toLowerCase().includes(String(f.text).toLowerCase().slice(0, 40))),
     gateWouldBlock: res.status === 'BLOCKED',
   };
 }

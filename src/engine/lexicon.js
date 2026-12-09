@@ -8,6 +8,8 @@
 // ("results are not guaranteed", "no system is 100% secure"). Only puffery and absolutes are
 // negatable. Standards, figures and pricing promises are not: "not every provider is PCI DSS
 // compliant, but we are" still makes a claim, and "we never charge hidden fees" is the claim itself.
+// When a negatable phrase is denied, topic words inside it go too: in "we do not guarantee 100%
+// uptime" the bare word "uptime" is part of the denied phrase, not a claim of its own.
 
 import { maskUrls } from './normalize.js';
 
@@ -41,6 +43,7 @@ const NOTES = {
   leading: 'Words like "industry-leading" imply a ranking. Back them with a named, current source or replace them with a measurable fact.',
   carbon: 'Under EU Directive 2024/825, claims of carbon neutrality based on offsets are banned from September 2026. State the measured reduction instead, with evidence.',
   green: 'Generic green claims such as "eco-friendly" are banned in the EU unless you can show recognised excellent environmental performance. Name the specific, measured action instead.',
+  noRival: 'Saying nobody beats you ("there is no faster platform", "no one offers lower fees") is a superlative in disguise. It needs current proof that covers every competitor, so use a specific, sourced fact instead.',
   noOutage: '"Never" and "always" promises cannot be proven. Quote a measured figure instead, such as your uptime SLA or on-time rate.',
 };
 
@@ -99,7 +102,8 @@ export const RISK_LEXICON = [
   L('performance', String.raw`\b\d+(?:\.\d+)?\s?(?:x|times)\s+(?:faster|quicker|more|better|cheaper)\b`, 'speed'),
   L('performance', String.raw`\b\d+(?:\.\d+)?\s?%\s+(?:faster|quicker|cheaper|less|more|fewer|lower|higher|reduction|increase|improvement|savings?)\b`, 'speed'),
   L('performance', String.raw`\b(?:faster|quicker)\s+than\b`, 'speed'),
-  L('performance', String.raw`\b(?:zero|no)[\s-]downtime\b`, 'latency', NOTES.uptime),
+  L('performance', String.raw`\b(?:zero|no)[\s-]downtime\b`, 'latency', NOTES.uptime, { negatable: true }),
+  L('performance', String.raw`\b(?:zero|no)\s+(?:outages?|service\s+interruptions?)\b|\b(?:outage|downtime|interruption)[\s-]free\b`, 'latency', NOTES.noOutage, { negatable: true }),
   L('performance', String.raw`\b(?:sub[\s-]second|instant(?:ly)?|real[\s-]time)\b`, 'latency'),
   L('performance', String.raw`\b\d+\s?ms\b`, 'latency'),
   L('performance', String.raw`\bscales?\s+to\s+\d`, 'scale'),
@@ -112,14 +116,19 @@ export const RISK_LEXICON = [
   L('superlative', String.raw`\bthe\s+only\s+(?:[\w-]+\s+){0,3}?(?:platform|solution|tool|company|provider|vendor|app|product|service|bank|software|system|API|network|wallet|processor|gateway|one)\b`, null, NOTES.only, { negatable: true }),
   L('superlative', String.raw`(?<!\b(?:your|my|their|its|our)\s)\b(?:the\s+)?first\s+(?:[\w-]+\s+){0,2}?(?:platform|solution|tool|company|provider|vendor|app|product|bank|API|wallet)\s+(?:to|that|with|in|for)\b`, null, NOTES.only, { negatable: true }),
   L('superlative', String.raw`\b(?:industry|world|market|category)[\s-]leading\b|\b(?:world[\s-]class|best[\s-]in[\s-]class|unmatched|unrivall?ed|unparalleled|unbeatable|second\s+to\s+none)\b`, null, NOTES.leading, { negatable: true }),
+  // Superlatives phrased as a denial: the negation is part of the claim, so these are never
+  // negatable ("there is no faster platform", "no one offers lower fees than us").
+  L('superlative', String.raw`\b(?:there\s+is|there's|there\s+are)\s+no\s+(?:better|faster|cheaper|safer|easier|lower[\s-]cost|more\s+(?:secure|reliable|trusted|affordable|accurate|advanced))\s+(?:[\w-]+\s+){0,2}?(?:platform|provider|company|vendor|tool|bank|app|solution|service|product|wallet|processor|gateway|API|option|alternative|way\s+to\s+(?:pay|get\s+paid|send|move|reconcile|manage))s?\b|\b(?:no(?:\s+one|\s+other|body)?|nothing|none)\b(?:\s+[\w-]+){0,3}?\s+(?:is|are|offers?|provides?|charges?|gets?|delivers?|has|have)\s+(?:an?\s+)?(?:better|faster|cheaper|safer|lower|easier|more\s+(?:secure|reliable|trusted|affordable|accurate|advanced))\b(?:\s+[\w-]+){0,2}?\s+than\b|\bno\s+(?:[\w-]+\s+){0,2}?(?:platform|provider|company|competitor|rival|vendor|tool|bank|app|solution|service|product|wallet|processor|gateway)s?\s+(?:is|are|offers?)\s+(?:better|faster|cheaper|safer|more\s+(?:secure|reliable|trusted|affordable|accurate|advanced))\b|\bbeats?\s+(?:every|all|any)\s+(?:other\s+)?(?:competitors?|rivals?|providers?|platforms?|banks?)\b`, null, NOTES.noRival),
   L('comparative', String.raw`\b(?:better|cheaper|safer|more\s+secure)\s+than\b`),
   L('comparative', String.raw`\b(?:vs\.?|versus|compared\s+to)\s+[A-Z]\w+`),
 
   // Absolutes & guarantees
   L('absolute', String.raw`\b(?:guarantee[sd]?|guaranteed)\b`, null, NOTES.guarantee, { negatable: true }),
   L('absolute', String.raw`\b(?:never|always|zero|100%)\s+(?:fails?|failed|lose|loses|lost|breach(?:es)?|downtime|errors?|risk|accurate|secure|uptime|data\s+loss)\b`, null, null, { negatable: true }),
-  L('absolute', String.raw`\bnever\s+(?:goes|go|went|gone)\s+(?:down|offline)\b|\b(?:always|forever)[\s-](?:on|online|available|up)\b(?!\s+(?:top|hand|the|your|our|call|board|during|when|whenever|if|to|for|by)\b)|\bnever\s+(?:has\s+|had\s+)?(?:an?\s+)?(?:outages?|downtime)\b|\bno\s+outages?\s+ever\b|\b(?:24\/7|round[\s-]the[\s-]clock)\s+(?:uptime|availability)\b`, null, NOTES.noOutage),
-  L('absolute', String.raw`\brisk[\s-]free\b|\berror[\s-]free\b|\bbug[\s-]free\b`),
+  L('absolute', String.raw`\bnever\s+(?:goes|go|went|gone)\s+(?:down|offline)\b|\b(?:always|forever)[\s-](?:on|online|available|up)\b(?!\s+(?:top|hand|the|your|our|call|board|during|when|whenever|if|to|for|by)\b)|\bnever\s+(?:has\s+|had\s+)?(?:an?\s+)?(?:outages?|downtime)\b|\bno\s+outages?\s+ever\b|\b(?:24\/7|round[\s-]the[\s-]clock)\s+(?:uptime|availability)\b`, null, NOTES.noOutage, { negatable: true }),
+  L('absolute', String.raw`\bnever\s+(?:crash(?:es|ed)?|(?:is|was|been)\s+(?:down|offline)|down\b)|\bnever\s+(?:experiences?|experienced|suffers?|suffered|sees?|saw|has|had)\s+(?:an?\s+|any\s+)?(?:outages?|downtime|crash(?:es)?|interruptions?)\b`, null, NOTES.noOutage, { negatable: true }),
+  L('absolute', String.raw`\b(?:never|not\s+once)\s+(?:(?:has|have|had)\s+)?(?:been\s+)?(?:breached|hacked|compromised)\b`, null, null, { negatable: true }),
+  L('absolute', String.raw`\brisk[\s-]free\b|\berror[\s-]free\b|\bbug[\s-]free\b`, null, null, { negatable: true }),
 
   // Environmental (EU 2024/825 style generic claims)
   L('environmental', String.raw`\bcarbon[\s-](?:neutral|negative|zero|free|positive)\b|\bnet[\s-]zero\b|\bclimate[\s-](?:neutral|positive)\b|\bzero[\s-](?:emissions?|carbon)\b|\bCO2[\s-]neutral\b`, 'carbon', NOTES.carbon),
@@ -127,7 +136,7 @@ export const RISK_LEXICON = [
   L('environmental', String.raw`\b100%\s+renewable\b|\brenewable\s+energy\b`, 'renewable'),
 
   // Pricing & availability
-  L('pricing', String.raw`\b(?:no|zero|without(?:\s+any)?|never\s+any)\s+(?:hidden|surprise|extra|additional|secret|sneaky)\s+(?:fees?|charges?|costs?)\b|\bhidden[\s-](?:fees?|charges?|costs?)\b`, 'pricing', NOTES.hiddenFees),
+  L('pricing', String.raw`\b(?:no|zero|without(?:\s+any)?|never\s+any)\s+(?:hidden|surprise|extra|additional|secret|sneaky)\s+(?:fees?|charges?|costs?)\b|\bhidden[\s-](?:fees?|charges?|costs?|extras?|catch(?:es)?)\b|\bnothing\s+hidden\b`, 'pricing', NOTES.hiddenFees),
   L('pricing', String.raw`\bfree\s+(?:forever|for\s+life)\b|\bforever\s+free\b`, 'pricing', NOTES.freeForever),
   L('pricing', String.raw`\bsave\s+(?:up\s+to\s+)?\$?\d`, 'pricing'),
   L('pricing', String.raw`\$\s?\d[\d,]*(?:\.\d+)?\s*(?:/|per)\s*(?:user|seat|month|mo)\b`, 'pricing'),
@@ -136,7 +145,8 @@ export const RISK_LEXICON = [
   // Customer proof & social proof
   L('social_proof', String.raw`\btrusted\s+by\s+(?:over\s+|more\s+than\s+)?\d[\d,]*\+?`, 'customers'),
   L('social_proof', String.raw`\b\d[\d,]*\+?\s+(?:customers|companies|teams|users|businesses)\b`, 'customers'),
-  L('social_proof', String.raw`\b(?:thousands|millions|hundreds|tens\s+of\s+thousands|hundreds\s+of\s+thousands)\s+of\s+(?:happy\s+|satisfied\s+|global\s+)?(?:businesses|customers|companies|teams|users|merchants|clients|developers|brands|organi[sz]ations|startups|people)\b`, 'customers', NOTES.vagueCount),
+  L('social_proof', String.raw`\b(?:thousands|millions|hundreds|tens\s+of\s+thousands|hundreds\s+of\s+thousands)\s+of\s+(?:(?!(?:for|to|by|in|on|at|with|from|and|or|the|a|an)\b)[a-z-]+\s+)?(?:businesses|customers|companies|teams|users|merchants|clients|developers|brands|organi[sz]ations|startups|people)\b`, 'customers', NOTES.vagueCount),
+  L('social_proof', String.raw`\b(?:countless|innumerable|untold|tons\s+of|lots\s+of|loads\s+of)\s+(?:(?!(?:for|to|by|in|on|at|with|from|and|or|the|a|an)\b)[a-z-]+\s+)?(?:businesses|customers|companies|teams|users|merchants|clients|developers|brands|organi[sz]ations|startups)\b|\b(?:trusted|used|loved|chosen|backed)\s+by\s+(?:thousands|millions|hundreds)\b(?!\s+of\b)`, 'customers', NOTES.vagueCount),
   L('social_proof', String.raw`\bFortune\s+(?:50|100|500|1000)\b`, 'customers', NOTES.fortune),
   L('social_proof', String.raw`\bG2\b|\bGartner\b|\bForrester\b|\baward[\s-]winning\b`, 'analyst'),
   L('ai', String.raw`\bAI[\s-]powered\b|\bpowered\s+by\s+AI\b|\b(?:hallucination[\s-]free|no\s+hallucinations)\b`, 'ai'),
@@ -214,23 +224,34 @@ export function findRiskTerms(text, extraTerms = []) {
       .filter((t) => t && t.term)
       .map((t) => L(t.category || 'custom', escapeRe(t.term), t.entity || null, t.note || null)),
   );
+  const denied = [];
   for (const entry of all) {
     entry.re.lastIndex = 0;
     let m;
     while ((m = entry.re.exec(src)) !== null) {
       if (!m[0]) { entry.re.lastIndex++; continue; }
-      if (entry.negatable && negatedBefore(src, m.index)) continue;
+      if (entry.negatable && negatedBefore(src, m.index)) { denied.push([m.index, m.index + m[0].length]); continue; }
       hits.push({ category: entry.category, entity: entry.entity, start: m.index, end: m.index + m[0].length, match: m[0], note: entry.note });
     }
   }
-  // Drop hits fully contained in a longer hit of the same category.
+  // Drop hits fully contained in a longer hit of the same category, and hits that sit wholly inside
+  // a longer phrase the sentence denies ("uptime" inside a denied "100% uptime").
   hits.sort((a, b) => a.start - b.start || b.end - a.end);
   const kept = hits.filter((h, i) => !hits.some((o, j) => j !== i && o.start <= h.start && o.end >= h.end
-    && (o.end - o.start) > (h.end - h.start) && (o.category === h.category || o.entity === h.entity)));
-  if (informational(src)) {
-    return kept.filter((h) => !(h.category === 'certification' && h.entity && !h.note));
-  }
-  return kept;
+    && (o.end - o.start) > (h.end - h.start) && (o.category === h.category || o.entity === h.entity))
+    && !denied.some(([a, b]) => a <= h.start && b >= h.end && (b - a) > (h.end - h.start)));
+  const out = informational(src)
+    ? kept.filter((h) => !(h.category === 'certification' && h.entity && !h.note))
+    : kept;
+  // Spans of phrases the text denies, so callers can ignore figures inside them ("100%" in "we do
+  // not guarantee 100% uptime"). Not enumerable: the result still looks like a plain list of hits.
+  Object.defineProperty(out, 'denied', { value: denied, enumerable: false });
+  return out;
+}
+
+// Is [start, end) inside a phrase that findRiskTerms found denied?
+export function insideDenied(hits, start, end) {
+  return Boolean(hits && hits.denied && hits.denied.some(([a, b]) => a <= start && b >= end));
 }
 
 export function entitiesIn(text, extraTerms = []) {

@@ -66,7 +66,7 @@ describe('buildIssueCheck', () => {
     const r = await buildIssueCheck({ key: 'A-1', fields: { summary: 'Hello', description: 'World' } }, svc);
     expect(svc.check).toHaveBeenCalledWith({ text: 'Hello\nWorld' });
     expect(r).toEqual({
-      issueKey: 'A-1', status: 'FIX', summary: 'FIX: 1 claim', text: 'World', gateWouldBlock: false,
+      issueKey: 'A-1', status: 'FIX', summary: 'FIX: 1 claim', text: 'World', gateWouldBlock: false, summaryFlagged: false,
       findings: [{ verdict: 'NEEDS_QUALIFIER', status: 'FIX', claimKey: 'CLM-2', text: 'x', why: 'y', suggestedText: 'z' }],
     });
   });
@@ -162,6 +162,16 @@ describe('task labels alone', () => {
     };
     expect(await buildIssueCheck(issue('MC-50'), svc)).toMatchObject({ gateWouldBlock: true, status: 'BLOCKED' });
     expect(await buildIssueCheck(issue('MC-51'), svc)).toMatchObject({ managed: 'recall', gateWouldBlock: false });
+  });
+});
+
+describe('summary with a flagged claim', () => {
+  it('is pointed out, since the fixed copy covers the description', async () => {
+    const svc = { check: async () => ({ status: 'BLOCKED', summary: 'BLOCKED', findings: [{ verdict: 'PROHIBITED', claimKey: 'CLM-19', text: 'The best payments platform' }] }) };
+    const flagged = await buildIssueCheck({ key: 'A-2', fields: { summary: 'The best payments platform', description: 'Lunch at noon.' } }, svc);
+    expect(flagged.summaryFlagged).toBe(true);
+    const clean = await buildIssueCheck({ key: 'A-3', fields: { summary: 'Launch page', description: 'The best payments platform' } }, svc);
+    expect(clean.summaryFlagged).toBe(false);
   });
 });
 

@@ -149,8 +149,9 @@ export function maskUrls(text) {
 const ABBR_NEVER = new Set(['e.g', 'i.e', 'eg', 'ie', 'vs', 'approx', 'incl', 'excl', 'cf', 'viz', 'mr', 'mrs', 'dr', 'prof', 'fig', 'figs', 'ca', 'resp', 'dept', 'esp', 'min', 'max', 'avg', 'est', 'no', 'nos', 'vol', 'ref', 'p', 'pp']);
 // Abbreviations that may end a sentence: split only when a capitalised word follows ("Acme Inc. is" stays whole).
 const ABBR_SOFT = new Set(['etc', 'inc', 'ltd', 'corp', 'co', 'llc', 'plc', 'gmbh', 'al', 'jr', 'sr', 'st', 'bros']);
-// Bullet, numbered-list, heading and quote markers at the start of a line.
-const LINE_MARKER = /^(?:[ \t]*(?:#{1,6}[ \t]+|>[ \t]*|[-*+\u2022\u25aa\u25e6\u2023\u2043\u2013][ \t]+|\(?\d{1,3}[.)][ \t]+|\(?[a-z][.)][ \t]+|\[[ xX]\][ \t]+))+/;
+// Bullet, numbered-list, heading and quote markers at the start of a line. Typographic bullets
+// ("\u2022Instant payouts") are markers even without a space after them; "-" and "*" need one.
+const LINE_MARKER = /^(?:[ \t]*(?:#{1,6}[ \t]+|>[ \t]*|[-*+\u25aa\u2023\u2043\u2013][ \t]+|[\u2022\u25e6][ \t]*|\(?\d{1,3}[.)][ \t]+|\(?[a-z][.)][ \t]+|\[[ xX]\][ \t]+))+/;
 const INLINE_BULLET = /[\u2022\u25aa\u25e6\u2023\u00b7]/;
 
 function wordBefore(src, i) {
