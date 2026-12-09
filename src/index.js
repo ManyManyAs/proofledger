@@ -9,6 +9,7 @@ import { createService, cleanPageId } from './service.js';
 import { createCascade } from './cascade.js';
 import { createAtlassian, adfToText } from './atlassian.js';
 import { demoClaims } from './demo/lumora.js';
+import { macroClaim, normalizeClaimKey } from './frontend/macro-logic.js';
 
 import { readSnapshot, createSnapshotStore, publishSnapshot, drainOutbox, applyOutbox, findRegisterPage } from './snapshot.js';
 
@@ -183,6 +184,12 @@ rw('simulateEvidenceChange', async (p, c, { svc, cascade }) => {
   return svc.simulateEvidenceChange({ actor: actorOf(c), cascade });
 });
 r('checkPage', async (p, c, { svc }) => svc.checkPage(p.pageId));
+// Confluence "ProofLedger claim" macro: one claim, read from the register (or its snapshot in Confluence).
+r('getClaimForMacro', async (p, c, { store }) => {
+  const key = normalizeClaimKey(p.key);
+  if (!key) return { key: null, claim: null };
+  return { key, claim: macroClaim(await store.getClaim(key)) };
+});
 
 export const uiResolver = resolver.getDefinitions();
 
