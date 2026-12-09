@@ -314,3 +314,23 @@ describe('cascade on drafts and pending claims', () => {
     expect(row.issueKey).toBe('REC-1');
   });
 });
+
+describe('editing an expired claim, and stale release evidence', () => {
+  it('the editor of an expired claim cannot re-approve the wording they changed', async () => {
+    const d = await demoSetup();
+    const c = await d.store.getClaim('CLM-14');
+    expect(c.status).toBe('expired');
+    const saved = await d.svc.updateClaim({ ...c, canonical: `${c.canonical} (edited)` }, JUDGE);
+    expect(saved.status).toBe('expired');
+    expect(saved.approvalRequest.by).toBe(JUDGE);
+    await expect(d.svc.approve('CLM-14', { actor: JUDGE, expiresAt: '2028-01-01' })).rejects.toThrow(/second person/);
+  });
+
+  it('a claim on an un-released Jira version is not sent for approval', async () => {
+    const d = await demoSetup();
+    d.atl.getVersion = async () => ({ name: 'FX Hedging 1.0', released: false, archived: false });
+    await expect(d.svc.requestApproval('CLM-13', { actor: JUDGE })).rejects.toThrow(/not released/);
+    d.atl.getVersion = async () => ({ name: 'FX Hedging 1.0', released: true, archived: false });
+    expect((await d.svc.requestApproval('CLM-13', { actor: JUDGE })).status).toBe('pending');
+  });
+});

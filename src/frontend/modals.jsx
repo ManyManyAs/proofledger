@@ -183,7 +183,7 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
           <Stack space="space.050">
             <Label labelFor="anote">{ctl.canRequest ? 'Note for the approver' : 'Note (kept in the audit log)'}</Label>
             <Textfield id="anote" value={note} onChange={(e) => setNote(e.target.value)} placeholder={ctl.canRequest ? 'What should the approver check?' : 'What did you check? Required to reject.'} />
-            {c.status === 'stale' ? <HelperMessage>Fix or re-pin the evidence first. Sending for approval checks that the pinned quote is on the page again.</HelperMessage> : null}
+            {c.status === 'stale' ? <HelperMessage>Fix or re-pin the evidence first. Sending for approval checks that the pinned quote is on the page again, or that the Jira release is released.</HelperMessage> : null}
             {c.status === 'pending' ? <HelperMessage>To reject, write the reason here. The requester sees it and can fix the claim.</HelperMessage> : null}
           </Stack>
         ) : null}

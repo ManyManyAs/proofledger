@@ -330,6 +330,14 @@ export function createService({ store, atl }) {
           }
           if (page.version) c.evidence = { ...ev, version: page.version };
         }
+        if (ev.jiraVersion && atl && atl.getVersion) {
+          // A claim that rests on a Jira release goes on only once that release is released again.
+          let v = null;
+          try { v = await atl.getVersion(String(ev.jiraVersion)); } catch (e) { v = null; }
+          if (v && (!v.released || v.archived)) {
+            throw new Error(`Jira version "${v.name || ev.jiraVersion}" is not released. Release it again or pin ${c.key} to other evidence, then send it for approval.`);
+          }
+        }
         if (!staleReason && ev.staleReason) staleReason = ev.staleReason;
       }
       c.status = 'pending';
@@ -438,6 +446,14 @@ export function createService({ store, atl }) {
         c.approvalRequest = { ...(prev.approvalRequest || {}), by: actor || null, at: new Date().toISOString(), note };
         delete c.approvalRequest.byName;
         return store.saveClaim(c, actor, 'approval:requested', { from: 'pending', note, changed, ...detail });
+      }
+      if ((prev.status === 'expired' || prev.status === 'draft') && changed.length) {
+        // Same rule for an expired or draft claim: the editor counts as its requester, so they
+        // cannot re-approve wording they just changed.
+        const c = { ...prev, ...claim, status: prev.status };
+        const note = `Changed while ${prev.status}: ${changed.join(', ')}`;
+        c.approvalRequest = { by: actor || null, at: new Date().toISOString(), note, from: prev.status };
+        return store.saveClaim(c, actor, 'updated', { changed, ...detail });
       }
       return store.saveClaim({ ...prev, ...claim, status: prev.status }, actor, 'updated', changed.length ? { changed, ...detail } : {});
     },
