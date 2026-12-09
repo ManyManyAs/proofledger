@@ -218,7 +218,7 @@ export function blastRadiusSummary(data) {
   const un = data.unrecordedCount !== undefined ? data.unrecordedCount : (data.results || []).filter((r) => !r.recorded).length;
   if (!searched) return 'This claim has no wording to search for.';
   if (!n) return `No other pages or issues contain ${searched}.`;
-  return `${n} place(s) contain ${searched}; ${un} not recorded as a publication.`;
+  return `${n} ${n === 1 ? 'place contains' : 'places contain'} ${searched}; ${un} not recorded as a publication.`;
 }
 
 export function issuePath(key) { return key ? `/browse/${encodeURIComponent(key)}` : null; }

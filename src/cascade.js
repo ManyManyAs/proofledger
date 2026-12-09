@@ -110,7 +110,7 @@ export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs 
           `Reason: ${reason}`,
           `Approved wording: ${claim.canonical}`,
           '',
-          `Published in ${usages.length} place(s):`,
+          `Published in ${usages.length} ${usages.length === 1 ? "place" : "places"}:`,
           ...lines,
           ...(copies.length ? ['', 'Possible unrecorded copies (pages and issues that contain the claim wording; check each one):', ...copies] : []),
           '',

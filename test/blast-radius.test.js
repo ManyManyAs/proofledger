@@ -142,7 +142,7 @@ describe('findBlastRadius', () => {
   it('summary line and recall lines are plain English without dashes', async () => {
     const r = await findBlastRadius({ claim: PINNED, atl: fakeAtl({ pages: PAGES, issues: ISSUES }) });
     const s = blastRadiusSummary(r);
-    expect(s).toMatch(/^4 place\(s\) contain "Lumora Pay has a SOC 2 Type II report"/);
+    expect(s).toMatch(/^4 places contain "Lumora Pay has a SOC 2 Type II report"/);
     expect(s).toMatch(/4 not recorded/);
     expect(DASHES.test(s)).toBe(false);
     expect(blastRadiusSummary({ phrases: ['x y z'], results: [] })).toBe('No other pages or issues contain "x y z".');
