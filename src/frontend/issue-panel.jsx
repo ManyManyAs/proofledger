@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, { Box, Button, Heading, Inline, Link, LoadingButton, Lozenge, SectionMessage, Spinner, Stack, Strong, Text, useProductContext, xcss } from '@forge/react';
 import { invoke } from '@forge/bridge';
-import { errorText, globalPageUrl } from './logic';
+import { COPY_FORMATTED_MESSAGE, errorText, fixedCopyOffer, globalPageUrl } from './logic';
 import { RESULT_APPEARANCE, VERDICT_APPEARANCE } from './shared';
 
 const row = xcss({ paddingBlock: 'space.075' });
@@ -22,27 +22,49 @@ function ClaimsCheck() {
   const [fixing, setFixing] = useState(false);
   const [fixErr, setFixErr] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [applyErr, setApplyErr] = useState(null);
+  const [applied, setApplied] = useState(null);
   const appUrl = globalPageUrl(ctx && ctx.localId);
 
   const load = () => {
-    setLoading(true); setErr(null); setFixed(null); setFixErr(null);
+    setLoading(true); setErr(null); setFixed(null); setFixErr(null); setConfirming(false); setApplyErr(null);
     call('checkIssue', {})
       .then((r) => setData(r))
       .catch((e) => setErr(errorText(e)))
       .finally(() => setLoading(false));
   };
 
-  useEffect(() => { if (issueKey) load(); }, [issueKey]);
+  useEffect(() => { if (issueKey) { setApplied(null); load(); } }, [issueKey]);
 
   const showFixed = async () => {
     if (fixing || !data) return;
-    setFixing(true); setFixErr(null);
+    setFixing(true); setFixErr(null); setApplied(null); setConfirming(false); setApplyErr(null);
     try {
       setFixed(await call('fix', { text: data.text }));
     } catch (e) {
       setFixErr(errorText(e));
     } finally {
       setFixing(false);
+    }
+  };
+
+  // Second step of "Apply fixed copy": the server re-reads the issue, re-runs the fix and refuses if
+  // the description changed since this panel loaded. Then the panel reloads with the new verdict.
+  const applyFixed = async () => {
+    if (applying || !data || !fixed) return;
+    setApplying(true); setApplyErr(null);
+    try {
+      const r = await call('applyFixedCopy', { hash: data.descriptionHash, expected: fixed.text });
+      setConfirming(false);
+      setApplied(`Description replaced with the fixed copy (${r.changes} change${r.changes === 1 ? '' : 's'}). The issue history shows you as the editor.`);
+      load();
+    } catch (e) {
+      setApplyErr(errorText(e));
+      setConfirming(false);
+    } finally {
+      setApplying(false);
     }
   };
 
@@ -72,6 +94,8 @@ function ClaimsCheck() {
 
   const issues = data.findings.filter((f) => f.verdict !== 'APPROVED');
   const approved = data.findings.length - issues.length;
+  const offer = fixedCopyOffer(data, fixed);
+  const busy = loading || fixing || applying;
 
   return (
     <Stack space="space.150">
@@ -79,6 +103,7 @@ function ClaimsCheck() {
         <Text>{String(data.summary || '').replace(/^(PASS|FIX|BLOCKED):\s*/, '').replace(/_/g, ' ')}</Text>
         {data.gateWouldBlock ? <Text>If this workflow uses the ProofLedger claims gate, the publish transition will be blocked until these claims are fixed.</Text> : null}
       </SectionMessage>
+      {applied ? <SectionMessage appearance="success" title="Fixed copy applied"><Text>{applied}</Text></SectionMessage> : null}
       {!data.findings.length ? <Text>No objective claims found in the summary or description.</Text> : null}
       {approved ? <Text size="small">{`${approved} approved claim${approved === 1 ? '' : 's'}.`}</Text> : null}
       {issues.slice(0, MAX_SHOWN).map((f, i) => (
@@ -96,8 +121,8 @@ function ClaimsCheck() {
       ))}
       {issues.length > MAX_SHOWN ? <Text size="small">{`and ${issues.length - MAX_SHOWN} more.`}</Text> : null}
       <Inline space="space.100" alignBlock="center" shouldWrap>
-        {data.status !== 'PASS' ? <LoadingButton appearance="primary" onClick={showFixed} isLoading={fixing} isDisabled={fixing || loading}>Show fixed copy</LoadingButton> : null}
-        <LoadingButton onClick={load} isLoading={loading} isDisabled={loading || fixing}>Check again</LoadingButton>
+        {data.status !== 'PASS' ? <LoadingButton appearance="primary" onClick={showFixed} isLoading={fixing} isDisabled={busy}>Show fixed copy</LoadingButton> : null}
+        <LoadingButton onClick={load} isLoading={loading} isDisabled={busy}>Check again</LoadingButton>
         {appUrl ? <Link href={appUrl} openNewTab>Open ProofLedger</Link> : null}
       </Inline>
       {fixErr ? <SectionMessage appearance="warning" title="Could not fix the copy"><Text>{fixErr}</Text></SectionMessage> : null}
@@ -109,7 +134,24 @@ function ClaimsCheck() {
           </Inline>
           {fixed.text ? fixed.text.split(/\n+/).filter((l) => l.trim()).map((l, i) => <Text key={i}>{l}</Text>) : <Text>(nothing left after removing blocked claims)</Text>}
           <Text size="small">{fixed.changes.length ? `${fixed.changes.length} change${fixed.changes.length === 1 ? '' : 's'}: ${fixed.changes.map((c) => `${String(c.verdict).replace(/_/g, ' ')}${c.claimKey ? ` ${c.claimKey}` : ''}`).join(', ')}` : 'No automatic changes. A person needs to decide on the flagged sentences.'}</Text>
-          <Text size="small">Copy it into the issue yourself. ProofLedger does not edit the issue.</Text>
+          {offer === 'apply' && !confirming ? (
+            <Inline space="space.100" alignBlock="center" shouldWrap>
+              <Button appearance="primary" onClick={() => { setConfirming(true); setApplyErr(null); }} isDisabled={busy}>Apply fixed copy</Button>
+              <Text size="small">Replaces the issue description. The summary is not changed.</Text>
+            </Inline>
+          ) : null}
+          {offer === 'apply' && confirming ? (
+            <SectionMessage appearance="warning" title="Replace the description?">
+              <Text>The issue description becomes the fixed copy above, as your edit. The summary stays as it is.</Text>
+              <Inline space="space.100">
+                <LoadingButton appearance="warning" onClick={applyFixed} isLoading={applying} isDisabled={busy}>Replace description</LoadingButton>
+                <Button appearance="subtle" onClick={() => setConfirming(false)} isDisabled={applying}>Cancel</Button>
+              </Inline>
+            </SectionMessage>
+          ) : null}
+          {offer === 'formatted' ? <Text size="small">{COPY_FORMATTED_MESSAGE}</Text> : null}
+          {offer === null && !data.hasDescription && fixed.text ? <Text size="small">Copy it into the issue yourself.</Text> : null}
+          {applyErr ? <SectionMessage appearance="warning" title="Description not changed"><Text>{applyErr}</Text></SectionMessage> : null}
           {data.summaryFlagged ? <Text size="small">The issue summary has a flagged claim too. Edit the summary by hand.</Text> : null}
         </Stack>
       ) : null}

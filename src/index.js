@@ -10,6 +10,7 @@ import { createCascade } from './cascade.js';
 import { createAtlassian, adfToText } from './atlassian.js';
 import { demoClaims, DEMO_COPY, DEMO_TASK_SUMMARY } from './demo/lumora.js';
 import { macroClaim, normalizeClaimKey } from './frontend/macro-logic.js';
+import { sameCopy, COPY_FORMATTED_MESSAGE } from './frontend/logic.js';
 
 import { readSnapshot, createSnapshotStore, publishSnapshot, drainOutbox, applyOutbox, findRegisterPage } from './snapshot.js';
 
@@ -161,12 +162,18 @@ export async function buildIssueCheck(issue, svc) {
   }
   const text = issueText(issue);
   const res = await svc.check({ text });
-  const description = adfToText((issue && issue.fields && issue.fields.description) || null);
+  const rawDescription = (issue && issue.fields && issue.fields.description) || null;
+  const description = adfToText(rawDescription);
   return {
     issueKey: (issue && issue.key) || null,
     status: res.status,
     summary: res.summary,
     text: description || text,
+    // For "Apply fixed copy": whether there is a description to replace, whether it carries formatting
+    // ProofLedger will not overwrite, and a fingerprint so a concurrent edit is never overwritten.
+    hasDescription: Boolean(description.trim()),
+    descriptionFormatted: Boolean(description.trim()) && !isPlainAdf(rawDescription),
+    descriptionHash: descriptionHash(rawDescription),
     findings: (res.findings || []).map((f) => ({
       verdict: f.verdict, status: f.status || null, claimKey: f.claimKey || null, text: f.text,
       why: f.why || null, suggestedText: f.suggestedText || null,
@@ -176,6 +183,71 @@ export async function buildIssueCheck(issue, svc) {
       && String((issue.fields && issue.fields.summary) || '').toLowerCase().includes(String(f.text).toLowerCase().slice(0, 40))),
     gateWouldBlock: res.status === 'BLOCKED',
   };
+}
+
+// ---------- Apply fixed copy (issue panel) ----------
+
+// A short fingerprint of the stored description (FNV-1a over its JSON), so the panel can say which
+// version it showed and the write can refuse if the description changed since.
+export function descriptionHash(description) {
+  const s = JSON.stringify(description === undefined ? null : description);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+// True when the description is only paragraphs of unmarked text and hard breaks. Anything else
+// (headings, lists, links, bold, tables, mentions, media) would be lost by a plain text rewrite.
+const PLAIN_NODES = new Set(['doc', 'paragraph', 'text', 'hardBreak']);
+export function isPlainAdf(node) {
+  if (node === null || node === undefined || typeof node === 'string') return true;
+  if (typeof node !== 'object' || !PLAIN_NODES.has(node.type)) return false;
+  if (node.marks && node.marks.length) return false;
+  return (node.content || []).every(isPlainAdf);
+}
+
+// Plain text to ADF: every non-empty line is its own paragraph.
+export function paragraphsAdf(text) {
+  const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  return { type: 'doc', version: 1, content: lines.map((l) => ({ type: 'paragraph', content: [{ type: 'text', text: l }] })) };
+}
+
+// Replaces the issue description with the fixed copy, as the viewing user. Re-reads the issue and
+// re-runs the fix server-side; refuses when the description changed since the panel loaded, carries
+// rich formatting, or has nothing to fix. Never touches the summary.
+export async function applyFixedCopy({ key, hash, expected, actor }, { svc, atl, store }) {
+  const refuse = (reason, error) => ({ applied: false, reason, error });
+  if (!key) return refuse('no-issue', 'Open an issue to apply fixed copy.');
+  const issue = await atl.getIssue(key);
+  if (managedTaskKind(issue) && (await buildIssueCheck(issue, svc)).managed) {
+    return refuse('managed', 'This is a ProofLedger task. Its text quotes the claim on purpose and is not rewritten.');
+  }
+  const raw = (issue.fields && issue.fields.description) || null;
+  const text = adfToText(raw);
+  if (!text.trim()) return refuse('no-description', 'This issue has no description to fix. Edit the summary by hand.');
+  if (!hash || hash !== descriptionHash(raw)) {
+    return refuse('changed', 'The description changed since this panel loaded, so ProofLedger did not overwrite it. Press Check again and review the new fixed copy.');
+  }
+  if (!isPlainAdf(raw)) return refuse('formatted', COPY_FORMATTED_MESSAGE);
+  const fixed = await svc.fixCopy({ text });
+  if (!fixed.text || !fixed.text.trim()) {
+    return refuse('empty', 'Nothing would be left of the description after removing the blocked claims. Edit it by hand.');
+  }
+  if (sameCopy(fixed.text, text)) return refuse('nothing', 'Nothing to fix in the description. ProofLedger left it as it is.');
+  // The register may have changed since the panel showed the fixed copy: never write text the viewer did not see.
+  if (expected !== undefined && expected !== null && !sameCopy(expected, fixed.text)) {
+    return refuse('fix-changed', 'The fixed copy changed since you opened it, because the register changed. Press Check again and review it.');
+  }
+  await atl.setIssueDescriptionAsUser(issue.key || key, paragraphsAdf(fixed.text));
+  const claims = [...new Set((fixed.changes || []).map((c) => c.claimKey).filter(Boolean))];
+  await store.logEvent('COPY', 'copy:applied', {
+    issueKey: issue.key || key, changes: (fixed.changes || []).length, claims: claims.join(', ') || null,
+    statusBefore: fixed.statusBefore, statusAfter: fixed.statusAfter,
+  }, actor);
+  return { applied: true, issueKey: issue.key || key, changes: (fixed.changes || []).length, statusAfter: fixed.statusAfter };
 }
 
 // The workflow gate's message: the blocked claims by key, and where to see the details.
@@ -329,6 +401,19 @@ r('checkIssue', async (p, c, { svc, atl }) => {
   const key = c.extension && c.extension.issue && (c.extension.issue.key || c.extension.issue.id);
   if (!key) return { error: 'Open an issue to check its copy.' };
   return buildIssueCheck(await atl.getIssue(key), svc);
+});
+// "Apply fixed copy": replaces the description, as the viewer, after re-checking it server-side.
+r('applyFixedCopy', async (p, c, ctx) => {
+  const key = c.extension && c.extension.issue && (c.extension.issue.key || c.extension.issue.id);
+  try {
+    return await applyFixedCopy({ key, hash: p.hash, expected: p.expected, actor: actorOf(c) }, ctx);
+  } catch (e) {
+    console.warn(`apply fixed copy failed: ${e && e.message}`);
+    const denied = e && (e.status === 401 || e.status === 403);
+    return { applied: false, reason: denied ? 'denied' : 'failed', error: denied
+      ? 'You do not have permission to edit this issue, so the description was not changed.'
+      : `Could not update the description: ${(e && e.message) || e}` };
+  }
 });
 
 // Confluence "ProofLedger claim" macro: one claim, read from the register (or its snapshot in Confluence).

@@ -267,6 +267,7 @@ const EVENT_TONE = [
   [/^status:expired/, 'moved'],
   [/^recall/, 'moved'],
   [/^status:approved/, 'success'],
+  [/^copy:applied/, 'success'],
   [/^approval/, 'inprogress'],
   [/^evidence/, 'new'],
 ];
@@ -283,6 +284,7 @@ export function eventLabel(type) {
     'status:approved': 'approved', 'status:stale': 'stale', 'status:expired': 'expired', 'status:retired': 'retired',
     'approval:requested': 'requested', 'approval:rejected': 'rejected', 'recall:opened': 'recall opened',
     'evidence:pinned': 'evidence pinned', 'evidence:repinned': 'evidence re-pinned', proposed: 'proposed', imported: 'imported', created: 'created', updated: 'edited',
+    'copy:applied': 'fixed copy applied',
   };
   return map[t] || t.replace(/[:_]/g, ' ');
 }
@@ -326,6 +328,20 @@ export function simulateMessage(res) {
   const quote = r.removedQuote ? `Removed "${String(r.removedQuote).slice(0, 90)}" from the evidence page.` : 'Edited the evidence page.';
   const tail = stale.length ? ` ${stale.join(', ')} ${stale.length === 1 ? 'is' : 'are'} now stale and recall tasks are open.` : ' Open the Recall tab to see what needs to be recalled.';
   return quote + tail;
+}
+
+// "Apply fixed copy" on the issue panel. Copy is compared line by line, ignoring spacing and blank lines,
+// the same way the server decides whether there is anything to write.
+const copyLines = (t) => String(t || '').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n');
+export const sameCopy = (a, b) => copyLines(a) === copyLines(b);
+
+export const COPY_FORMATTED_MESSAGE = 'This description has formatting ProofLedger will not overwrite. Copy the fixed text instead.';
+
+// What the panel offers under the fixed copy: 'apply' (the button), 'formatted' (the refusal note) or null.
+export function fixedCopyOffer(data, fixed) {
+  if (!data || !fixed || data.managed || !data.hasDescription) return null;
+  if (!fixed.text || !String(fixed.text).trim() || sameCopy(fixed.text, data.text)) return null;
+  return data.descriptionFormatted ? 'formatted' : 'apply';
 }
 
 export function errorText(e) {

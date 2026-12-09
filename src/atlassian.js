@@ -1,5 +1,5 @@
-// Atlassian REST access for ProofLedger (runs as the app; no egress outside Atlassian).
-import { asApp, route } from '@forge/api';
+// Atlassian REST access for ProofLedger (runs as the app, except where noted; no egress outside Atlassian).
+import { asApp, asUser, route } from '@forge/api';
 import { confluenceTextCql, jiraTextJql, MAX_RESULTS } from './blast.js';
 
 // Confluence returns webui links relative to /wiki; Link in a Jira page needs the full site path.
@@ -157,6 +157,18 @@ export function createAtlassian() {
       return issueIdOrKey;
     },
 
+    // Replaces only the description, as the viewing user: Jira checks their edit permission and the
+    // history shows them as the editor. The summary is never sent.
+    async setIssueDescriptionAsUser(issueIdOrKey, adf) {
+      const res = await asUser().requestJira(route`/rest/api/3/issue/${issueIdOrKey}`, {
+        method: 'PUT',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields: { description: adf } }),
+      });
+      await json(res, 'update issue description');
+      return issueIdOrKey;
+    },
+
     async getIssue(issueIdOrKey) {
       const res = await asApp().requestJira(route`/rest/api/3/issue/${issueIdOrKey}?fields=summary,description,status,labels,project`, {
         headers: { Accept: 'application/json' },
@@ -220,6 +232,7 @@ export function adfToText(node) {
   if (!node) return '';
   if (typeof node === 'string') return node;
   if (node.type === 'text') return node.text || '';
+  if (node.type === 'hardBreak') return '\n';
   const inner = (node.content || []).map(adfToText).join(node.type === 'doc' ? '\n' : '');
   return ['paragraph', 'heading', 'listItem', 'codeBlock'].includes(node.type) ? `${inner}\n` : inner;
 }

@@ -17,11 +17,11 @@ vi.mock('../src/store/store.js', async (importOriginal) => {
   return { ...orig, createKvsBackend: async () => backend };
 });
 
-// Descriptions in these tests are plain strings standing in for ADF.
-vi.mock('../src/atlassian.js', () => ({
-  createAtlassian: () => fakes.atl,
-  adfToText: (d) => (typeof d === 'string' ? d : ''),
-}));
+// Most descriptions here are plain strings standing in for ADF; the real adfToText passes those through.
+vi.mock('../src/atlassian.js', async (importOriginal) => {
+  const orig = await importOriginal();
+  return { ...orig, createAtlassian: () => fakes.atl };
+});
 
 const ISSUES = {
   'MKT-1': { key: 'MKT-1', fields: { summary: 'Security page refresh', description: 'Lumora Pay is SOC 2 certified and reconciles payouts 60% faster.' } },
@@ -39,7 +39,8 @@ fakes.atl = {
   async listProjects() { return []; },
 };
 
-const { uiResolver, buildIssueCheck, issueText, gateErrorMessage, publishGate } = await import('../src/index.js');
+const { uiResolver, buildIssueCheck, issueText, gateErrorMessage, publishGate, descriptionHash, isPlainAdf, paragraphsAdf } = await import('../src/index.js');
+const { fixedCopyOffer, eventLabel, COPY_FORMATTED_MESSAGE } = await import('../src/frontend/logic.js');
 const jira = 'ari:cloud:jira::site/abc';
 const call = (name, payload = {}, extension = {}) => uiResolver[name]({
   payload, context: { accountId: 'judge-account-0000000001', installContext: jira, extension },
@@ -67,6 +68,7 @@ describe('buildIssueCheck', () => {
     expect(svc.check).toHaveBeenCalledWith({ text: 'Hello\nWorld' });
     expect(r).toEqual({
       issueKey: 'A-1', status: 'FIX', summary: 'FIX: 1 claim', text: 'World', gateWouldBlock: false, summaryFlagged: false,
+      hasDescription: true, descriptionFormatted: false, descriptionHash: descriptionHash('World'),
       findings: [{ verdict: 'NEEDS_QUALIFIER', status: 'FIX', claimKey: 'CLM-2', text: 'x', why: 'y', suggestedText: 'z' }],
     });
   });
@@ -230,5 +232,132 @@ describe('picking the recall project after demo setup', () => {
     // Saving the same project again does not create another one.
     await call('saveSettings', { settings: { recallProjectKey: 'MKT' } });
     expect(created).toHaveLength(1);
+  });
+});
+
+describe('apply fixed copy', () => {
+  const para = (...nodes) => ({ type: 'paragraph', content: nodes });
+  const txt = (text, marks) => (marks ? { type: 'text', text, marks } : { type: 'text', text });
+  const doc = (...content) => ({ type: 'doc', version: 1, content });
+  const ext = (key) => ({ issue: { key } });
+  const writes = [];
+
+  beforeAll(() => {
+    Object.assign(ISSUES, {
+      'MKT-10': { key: 'MKT-10', fields: { summary: 'Security page refresh', description: doc(
+        para(txt('Lumora Pay is SOC 2 certified and reconciles payouts 60% faster.')),
+        para(txt('Talk to sales.'), { type: 'hardBreak' }, txt('We reply within a day.')),
+      ) } },
+      'MKT-11': { key: 'MKT-11', fields: { summary: 'Launch page', description: doc(
+        { type: 'heading', attrs: { level: 2 }, content: [txt('Security')] },
+        para(txt('Lumora Pay is SOC 2 certified.', [{ type: 'strong' }])),
+      ) } },
+      'MKT-12': { key: 'MKT-12', fields: { summary: 'Sales email', description: doc(para(txt('Lumora Pay is SOC 2 certified.'))) } },
+      'MKT-13': { key: 'MKT-13', fields: { summary: 'Partner page', description: doc(para(txt('Lumora Pay is SOC 2 certified.'))) } },
+    });
+    fakes.atl.setIssueDescriptionAsUser = async (key, adf) => {
+      writes.push({ key, adf });
+      ISSUES[key] = { ...ISSUES[key], fields: { ...ISSUES[key].fields, description: adf } };
+      return key;
+    };
+  });
+
+  it('replaces the description with the fixed copy as plain paragraphs, keeps the summary, and the new verdict no longer blocks', async () => {
+    const before = await call('checkIssue', {}, ext('MKT-10'));
+    expect(before).toMatchObject({ status: 'BLOCKED', hasDescription: true, descriptionFormatted: false });
+    const fixed = await call('fix', { text: before.text });
+    expect(fixedCopyOffer(before, fixed)).toBe('apply');
+    const n = writes.length;
+    const r = await call('applyFixedCopy', { hash: before.descriptionHash, expected: fixed.text }, ext('MKT-10'));
+    expect(r).toMatchObject({ applied: true, issueKey: 'MKT-10' });
+    expect(r.changes).toBeGreaterThan(0);
+    expect(writes).toHaveLength(n + 1);
+    const { key, adf } = writes[n];
+    expect(key).toBe('MKT-10');
+    expect(adf.type).toBe('doc');
+    expect(adf.content.every((p) => p.type === 'paragraph' && p.content.length === 1 && p.content[0].type === 'text')).toBe(true);
+    // Every line, including the one after the hard break, is its own paragraph.
+    const lines = adf.content.map((p) => p.content[0].text);
+    expect(lines).toContain('Talk to sales.');
+    expect(lines).toContain('We reply within a day.');
+    expect(lines.join(' ')).not.toContain('SOC 2 certified');
+    expect(ISSUES['MKT-10'].fields.summary).toBe('Security page refresh');
+    const after = await call('checkIssue', {}, ext('MKT-10'));
+    expect(after.status).not.toBe('BLOCKED');
+    expect(after.descriptionHash).not.toBe(before.descriptionHash);
+  });
+
+  it('logs a copy:applied audit event with the issue key and the viewer', async () => {
+    const { events } = await call('getAudit', { limit: 50 });
+    const e = events.find((x) => x.type === 'copy:applied');
+    expect(e).toBeTruthy();
+    expect(e.claimKey).toBe('COPY');
+    expect(e.actor).toBe('judge-account-0000000001');
+    expect(e.detail).toContain('MKT-10');
+    expect(e.detail).toMatch(/BLOCKED -> (PASS|FIX)/);
+    expect(eventLabel('copy:applied')).toBe('fixed copy applied');
+  });
+
+  it('refuses when the description changed since the panel loaded', async () => {
+    const shown = await call('checkIssue', {}, ext('MKT-12'));
+    ISSUES['MKT-12'].fields.description = doc(para(txt('Lumora Pay is SOC 2 certified. Edited by a teammate.')));
+    const n = writes.length;
+    const r = await call('applyFixedCopy', { hash: shown.descriptionHash }, ext('MKT-12'));
+    expect(r).toMatchObject({ applied: false, reason: 'changed' });
+    expect(r.error).toMatch(/changed since this panel loaded/);
+    expect(writes).toHaveLength(n);
+    expect((await call('applyFixedCopy', {}, ext('MKT-12'))).reason).toBe('changed');
+  });
+
+  it('refuses a description with rich formatting and says to copy the text instead', async () => {
+    const shown = await call('checkIssue', {}, ext('MKT-11'));
+    expect(shown).toMatchObject({ hasDescription: true, descriptionFormatted: true });
+    const fixed = await call('fix', { text: shown.text });
+    expect(fixedCopyOffer(shown, fixed)).toBe('formatted');
+    const n = writes.length;
+    const r = await call('applyFixedCopy', { hash: shown.descriptionHash }, ext('MKT-11'));
+    expect(r).toMatchObject({ applied: false, reason: 'formatted', error: COPY_FORMATTED_MESSAGE });
+    expect(COPY_FORMATTED_MESSAGE).toBe('This description has formatting ProofLedger will not overwrite. Copy the fixed text instead.');
+    expect(writes).toHaveLength(n);
+  });
+
+  it('does nothing when there is nothing to fix or no description', async () => {
+    const clean = await call('checkIssue', {}, ext('MKT-2'));
+    const fixed = await call('fix', { text: clean.text });
+    expect(fixedCopyOffer(clean, fixed)).toBe(null);
+    const n = writes.length;
+    expect(await call('applyFixedCopy', { hash: clean.descriptionHash }, ext('MKT-2'))).toMatchObject({ applied: false, reason: 'nothing' });
+    const none = await call('checkIssue', {}, ext('MKT-3'));
+    expect(none.hasDescription).toBe(false);
+    expect(fixedCopyOffer(none, { text: 'anything' })).toBe(null);
+    expect(await call('applyFixedCopy', { hash: none.descriptionHash }, ext('MKT-3'))).toMatchObject({ applied: false, reason: 'no-description' });
+    expect(writes).toHaveLength(n);
+  });
+
+  it('refuses when the fixed copy differs from what the viewer saw, and reports a missing edit permission', async () => {
+    const shown = await call('checkIssue', {}, ext('MKT-13'));
+    const n = writes.length;
+    expect(await call('applyFixedCopy', { hash: shown.descriptionHash, expected: 'Something else entirely.' }, ext('MKT-13')))
+      .toMatchObject({ applied: false, reason: 'fix-changed' });
+    const saved = fakes.atl.setIssueDescriptionAsUser;
+    fakes.atl.setIssueDescriptionAsUser = async () => { const e = new Error('update issue description failed: 403'); e.status = 403; throw e; };
+    try {
+      const r = await call('applyFixedCopy', { hash: shown.descriptionHash }, ext('MKT-13'));
+      expect(r).toMatchObject({ applied: false, reason: 'denied' });
+      expect(r.error).toMatch(/permission to edit this issue/);
+    } finally {
+      fakes.atl.setIssueDescriptionAsUser = saved;
+    }
+    expect(writes).toHaveLength(n);
+    expect((await call('applyFixedCopy', {}, {})).reason).toBe('no-issue');
+  });
+
+  it('helpers: plain ADF detection, paragraphs, stable hash', () => {
+    expect(isPlainAdf(doc(para(txt('a'), { type: 'hardBreak' }, txt('b'))))).toBe(true);
+    expect(isPlainAdf(doc(para(txt('a', [{ type: 'link', attrs: { href: 'x' } }]))))).toBe(false);
+    expect(isPlainAdf(doc({ type: 'bulletList', content: [] }))).toBe(false);
+    expect(paragraphsAdf('One\n\n  Two  \n')).toEqual(doc(para(txt('One')), para(txt('Two'))));
+    expect(descriptionHash(doc(para(txt('a'))))).toBe(descriptionHash(doc(para(txt('a')))));
+    expect(descriptionHash(doc(para(txt('a'))))).not.toBe(descriptionHash(doc(para(txt('b')))));
   });
 });

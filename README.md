@@ -26,7 +26,7 @@ You need a Jira + Confluence site where you are an admin. Each step lists what y
 7. **Workflow gate** (company-managed project). **Project settings > Workflows**, edit the workflow, select a transition (for example to Done), **Validators > Add validator > ProofLedger claims gate**, then publish the workflow. Create an issue with the description "Lumora Pay is SOC 2 certified." and run that transition.
    *Expected:* the transition is refused with "ProofLedger blocked this transition because the copy uses claims that cannot be published: CLM-1 (PROHIBITED). Open the "Claims check" panel on this issue to see why and get fixed copy."
 8. **Claims check issue panel.** Open the demo task "Launch page copy: Lumora Pay Wallets" (or the issue from step 7) and open **Claims check** from the issue's apps button.
-   *Expected:* BLOCKED with the same verdicts as the Check tab, a warning that the publish gate will block the transition, and **Show fixed copy**. On a recall task the panel says it is a ProofLedger recall task and does not judge it, because it quotes the stale claim on purpose.
+   *Expected:* BLOCKED with the same verdicts as the Check tab, a warning that the publish gate will block the transition, and **Show fixed copy**. Click **Apply fixed copy**, then **Replace description**: the description now holds the fixed copy, the panel reloads with the new verdict, and the Audit tab lists "fixed copy applied" for the issue. On a recall task the panel says it is a ProofLedger recall task and does not judge it, because it quotes the stale claim on purpose.
 9. **Rovo.** Rovo must be enabled on the site. In Rovo chat pick **Claims Counsel** and try a starter: "Can we say we are SOC 2 certified?", "What did we publish that is now stale?" or "Give me approved claims for a sales email".
    *Expected:* answers built from the register, with verdicts and approved wording. It never softens a BLOCKED result.
 10. **MCP.** A site admin opens admin.atlassian.com > **Apps > Sites > Connected apps > ProofLedger** and turns on **Expose tools to MCP-compatible apps**. Add this to your MCP client (Claude, Cursor, VS Code) and sign in with OAuth when asked:
@@ -59,7 +59,7 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 | **Approvals** | Draft, sent for approval, then approved or rejected with a reason. The approver signs off once on the exact wording and evidence version; then every team can reuse the claim. Two-person rule: whoever drafts or requests a claim cannot approve it. Editing the wording or evidence of an approved claim sends it back for approval. |
 | **Audit log** | Every proposal, approval, rejection, evidence change and recall, with who and when. Export to a Confluence page for auditors who do not use the app. |
 | **Workflow gate** | A Jira workflow validator blocks a transition (for example "Ready to publish") when the issue summary or description contains BLOCKED claims. |
-| **Claims check issue panel** | Checks the issue summary and description, shows the verdicts and fixed copy, and warns before the publish gate blocks the transition. |
+| **Claims check issue panel** | Checks the issue summary and description, shows the verdicts and fixed copy, and warns before the publish gate blocks the transition. **Apply fixed copy** replaces the description in one click after a confirm step, as the viewer's own edit (their Jira permissions apply). It re-checks server-side first and refuses if the description changed since the panel loaded, never touches the summary, leaves descriptions with rich formatting alone, and logs a `copy:applied` audit event. |
 | **Confluence byline** | Every page shows its claims status, or "Evidence for N claims" on evidence pages. |
 | **ProofLedger claim macro** | Embeds an approved claim in a Confluence page. It turns red when the claim goes stale or expires. |
 | **Rovo agent** | *Claims Counsel* writes from the claims kit, checks copy in Jira and Confluence chats, explains each finding, proposes compliant wording and records publications. |
@@ -106,7 +106,7 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 - **Forge, Runs on Atlassian**: no external egress. All data stays in Forge storage (Custom Entities indexed by status, evidence page and Jira version) and Atlassian REST APIs.
 - **One register, two products**: Forge storage is per installation, so the register lives in the Jira installation. It is mirrored to a "ProofLedger Register" Confluence page (a readable table plus content properties) that the Confluence byline and Rovo in Confluence read. Writes made from Confluence go to an outbox that Jira drains every 5 minutes.
 - **Evidence watcher**: every 5 minutes the Jira side compares evidence page versions and re-checks the pinned quotes. Jira version events are handled in real time.
-- **Deterministic engine** (`src/engine`): normalisation, synonyms and number handling ("up to", "over", approximations), trigram similarity, risk lexicon. 584 tests (`npx vitest run`), including a red-team suite of 35 adversarial sentences (negation, brand padding, number tricks, time ceilings, unapproved claims riding along with approved ones) with zero false approvals, plus controls that must stay approved.
+- **Deterministic engine** (`src/engine`): normalisation, synonyms and number handling ("up to", "over", approximations), trigram similarity, risk lexicon. 591 tests (`npx vitest run`), including a red-team suite of 35 adversarial sentences (negation, brand padding, number tricks, time ceilings, unapproved claims riding along with approved ones) with zero false approvals, plus controls that must stay approved.
 
 ```
 src/
@@ -129,7 +129,7 @@ See [PRIVACY.md](PRIVACY.md). ProofLedger is Runs on Atlassian eligible: it decl
 
 ```
 npm install
-npx vitest run      # 584 tests
+npx vitest run      # 591 tests
 forge lint
 forge deploy -e development
 forge install --site <site>.atlassian.net --product jira

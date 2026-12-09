@@ -741,6 +741,7 @@ function describeEvent(e) {
     case 'approval:rejected': return `Rejected: ${d.note || 'no reason given'}.`;
     case 'approval:voided': return `Approval voided because ${(d.changed || []).join(', ')} changed. Back with the approver.`;
     case 'evidence:repinned': return `Evidence re-pinned${d.version ? ` to page version ${d.version}` : ''}. Old quote: "${d.from || ''}". New quote: "${d.to || ''}".`;
+    case 'copy:applied': return `Fixed copy applied to the description of ${d.issueKey}: ${d.changes} change${d.changes === 1 ? '' : 's'}${d.claims ? ` (${d.claims})` : ''}, ${d.statusBefore} -> ${d.statusAfter}.`;
     case 'audit:exported': return `Audit log exported to Confluence page ${d.pageId} (${d.events} events).`;
     default: {
       if (e.type.startsWith('status:')) return `Status ${d.from ? `${d.from} -> ` : ''}${e.type.slice(7)}${d.reason ? `: ${d.reason}` : ''}.`;
