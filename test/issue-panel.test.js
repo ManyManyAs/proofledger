@@ -276,10 +276,9 @@ describe('apply fixed copy', () => {
     expect(key).toBe('MKT-10');
     expect(adf.type).toBe('doc');
     expect(adf.content.every((p) => p.type === 'paragraph' && p.content.length === 1 && p.content[0].type === 'text')).toBe(true);
-    // Every line, including the one after the hard break, is its own paragraph.
+    // Each paragraph stays a paragraph; a hard break inside one reads as a space.
     const lines = adf.content.map((p) => p.content[0].text);
-    expect(lines).toContain('Talk to sales.');
-    expect(lines).toContain('We reply within a day.');
+    expect(lines).toContain('Talk to sales. We reply within a day.');
     expect(lines.join(' ')).not.toContain('SOC 2 certified');
     expect(ISSUES['MKT-10'].fields.summary).toBe('Security page refresh');
     const after = await call('checkIssue', {}, ext('MKT-10'));
@@ -344,7 +343,7 @@ describe('apply fixed copy', () => {
     try {
       const r = await call('applyFixedCopy', { hash: shown.descriptionHash }, ext('MKT-13'));
       expect(r).toMatchObject({ applied: false, reason: 'denied' });
-      expect(r.error).toMatch(/permission to edit this issue/);
+      expect(r.error).toMatch(/cannot edit the description/);
     } finally {
       fakes.atl.setIssueDescriptionAsUser = saved;
     }
@@ -359,5 +358,15 @@ describe('apply fixed copy', () => {
     expect(paragraphsAdf('One\n\n  Two  \n')).toEqual(doc(para(txt('One')), para(txt('Two'))));
     expect(descriptionHash(doc(para(txt('a'))))).toBe(descriptionHash(doc(para(txt('a')))));
     expect(descriptionHash(doc(para(txt('a'))))).not.toBe(descriptionHash(doc(para(txt('b')))));
+  });
+});
+
+describe('hard breaks do not split claims', () => {
+  it('a claim split by Shift+Enter still reads as one sentence', async () => {
+    const { adfToText } = await import('../src/atlassian.js');
+    const t = adfToText({ type: 'doc', content: [{ type: 'paragraph', content: [
+      { type: 'text', text: 'Our platform is carbon' }, { type: 'hardBreak' }, { type: 'text', text: 'neutral and secure.' },
+    ] }] });
+    expect(t.trim()).toBe('Our platform is carbon neutral and secure.');
   });
 });

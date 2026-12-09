@@ -232,7 +232,8 @@ export function adfToText(node) {
   if (!node) return '';
   if (typeof node === 'string') return node;
   if (node.type === 'text') return node.text || '';
-  if (node.type === 'hardBreak') return '\n';
+  // A line break inside a paragraph is a space: a claim split by Shift+Enter is still one claim.
+  if (node.type === 'hardBreak') return ' ';
   const inner = (node.content || []).map(adfToText).join(node.type === 'doc' ? '\n' : '');
   return ['paragraph', 'heading', 'listItem', 'codeBlock'].includes(node.type) ? `${inner}\n` : inner;
 }

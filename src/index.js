@@ -243,10 +243,15 @@ export async function applyFixedCopy({ key, hash, expected, actor }, { svc, atl,
   }
   await atl.setIssueDescriptionAsUser(issue.key || key, paragraphsAdf(fixed.text));
   const claims = [...new Set((fixed.changes || []).map((c) => c.claimKey).filter(Boolean))];
-  await store.logEvent('COPY', 'copy:applied', {
-    issueKey: issue.key || key, changes: (fixed.changes || []).length, claims: claims.join(', ') || null,
-    statusBefore: fixed.statusBefore, statusAfter: fixed.statusAfter,
-  }, actor);
+  try {
+    await store.logEvent('COPY', 'copy:applied', {
+      issueKey: issue.key || key, changes: (fixed.changes || []).length, claims: claims.join(', ') || null,
+      statusBefore: fixed.statusBefore, statusAfter: fixed.statusAfter,
+    }, actor);
+  } catch (e) {
+    // The description is already replaced; a failed audit write must not report the edit as failed.
+    console.warn(`copy:applied audit event not saved for ${issue.key || key}: ${e && e.message}`);
+  }
   return { applied: true, issueKey: issue.key || key, changes: (fixed.changes || []).length, statusAfter: fixed.statusAfter };
 }
 
@@ -409,9 +414,10 @@ r('applyFixedCopy', async (p, c, ctx) => {
     return await applyFixedCopy({ key, hash: p.hash, expected: p.expected, actor: actorOf(c) }, ctx);
   } catch (e) {
     console.warn(`apply fixed copy failed: ${e && e.message}`);
-    const denied = e && (e.status === 401 || e.status === 403);
+    const msg = String((e && e.message) || '');
+    const denied = Boolean(e) && (e.status === 401 || e.status === 403 || /failed: 40[13]\b/.test(msg) || (/failed: 400\b/.test(msg) && /description/i.test(msg)));
     return { applied: false, reason: denied ? 'denied' : 'failed', error: denied
-      ? 'You do not have permission to edit this issue, so the description was not changed.'
+      ? 'You cannot edit the description of this issue, so it was not changed.'
       : `Could not update the description: ${(e && e.message) || e}` };
   }
 });

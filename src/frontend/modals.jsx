@@ -135,7 +135,7 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
         <Text><Strong>Prohibited:</Strong> {(c.prohibitedVariants || []).map((v) => (typeof v === 'string' ? v : v.text)).join(' | ') || '-'}</Text>
         {c.requiredQualifier ? <Text><Strong>Must include:</Strong> {c.requiredQualifier}</Text> : null}
         <Text><Strong>Channels:</Strong> {c.channels && c.channels.length ? c.channels.join(', ') : 'any'}</Text>
-        <Text><Strong>Published in:</Strong> {(data.usages || []).length} recorded place(s)</Text>
+        <Text><Strong>Published in:</Strong> {(data.usages || []).length} recorded {(data.usages || []).length === 1 ? 'place' : 'places'}</Text>
         {c.status === 'pending' && c.approvalRequest ? (
           <SectionMessage appearance="information" title="Waiting for approval">
             <Inline space="space.050" alignBlock="center"><Text>Requested {fmtTime(c.approvalRequest.at)} by</Text><Who id={c.approvalRequest.by} name={reqName} /></Inline>

@@ -61,8 +61,10 @@ function ClaimsCheck() {
       setApplied(`Description replaced with the fixed copy (${r.changes} change${r.changes === 1 ? '' : 's'}). The issue history shows you as the editor.`);
       load();
     } catch (e) {
+      // The description or the register may have changed: reload the verdict first (load clears
+      // messages), then show why nothing was written.
+      load();
       setApplyErr(errorText(e));
-      setConfirming(false);
     } finally {
       setApplying(false);
     }
