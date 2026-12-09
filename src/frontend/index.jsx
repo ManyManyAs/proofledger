@@ -118,7 +118,7 @@ function CheckTab({ call, onOpen, onPropose }) {
   const rows = (result ? result.findings : []).map((f, i) => ({
     key: `f${i}`,
     cells: [
-      { key: 'v', content: <Stack space="space.050"><Lozenge appearance={VERDICT_APPEARANCE[f.verdict]}>{f.verdict.replace(/_/g, ' ')}</Lozenge>{f.claimKey ? <Button appearance="subtle" spacing="compact" onClick={() => onOpen(f.claimKey)}>{f.claimKey}</Button> : null}<Text size="small">{f.confidence || 'medium'} confidence</Text></Stack> },
+      { key: 'v', content: <Stack space="space.050" alignInline="start"><Lozenge appearance={VERDICT_APPEARANCE[f.verdict]}>{f.verdict.replace(/_/g, ' ')}</Lozenge>{f.claimKey ? <Button appearance="subtle" spacing="compact" onClick={() => onOpen(f.claimKey)}>{f.claimKey}</Button> : null}<Text size="small">{f.confidence || 'medium'} confidence</Text></Stack> },
       { key: 't', content: <Text>{f.text}</Text> },
       { key: 'w', content: <Text>{f.why}</Text> },
       {
