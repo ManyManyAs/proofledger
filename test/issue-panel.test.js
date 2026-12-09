@@ -40,7 +40,7 @@ fakes.atl = {
 };
 
 const { uiResolver, buildIssueCheck, issueText, gateErrorMessage, publishGate, descriptionHash, isPlainAdf, paragraphsAdf } = await import('../src/index.js');
-const { fixedCopyOffer, eventLabel, COPY_FORMATTED_MESSAGE } = await import('../src/frontend/logic.js');
+const { fixedCopyOffer, fixedCopyEmpty, eventLabel, COPY_FORMATTED_MESSAGE, FIXED_EMPTY_MESSAGE } = await import('../src/frontend/logic.js');
 const jira = 'ari:cloud:jira::site/abc';
 const call = (name, payload = {}, extension = {}) => uiResolver[name]({
   payload, context: { accountId: 'judge-account-0000000001', installContext: jira, extension },
@@ -254,6 +254,7 @@ describe('apply fixed copy', () => {
       ) } },
       'MKT-12': { key: 'MKT-12', fields: { summary: 'Sales email', description: doc(para(txt('Lumora Pay is SOC 2 certified.'))) } },
       'MKT-13': { key: 'MKT-13', fields: { summary: 'Partner page', description: doc(para(txt('Lumora Pay is SOC 2 certified.'))) } },
+      'MKT-14': { key: 'MKT-14', fields: { summary: 'FX teaser', description: doc(para(txt('Real-time FX hedging is now available.'))) } },
     });
     fakes.atl.setIssueDescriptionAsUser = async (key, adf) => {
       writes.push({ key, adf });
@@ -331,6 +332,33 @@ describe('apply fixed copy', () => {
     expect(fixedCopyOffer(none, { text: 'anything' })).toBe(null);
     expect(await call('applyFixedCopy', { hash: none.descriptionHash }, ext('MKT-3'))).toMatchObject({ applied: false, reason: 'no-description' });
     expect(writes).toHaveLength(n);
+  });
+
+  it('offers nothing and refuses to apply when every sentence would be removed', async () => {
+    const shown = await call('checkIssue', {}, ext('MKT-14'));
+    const fixed = await call('fix', { text: shown.text });
+    expect(fixed).toMatchObject({ text: '', empty: true });
+    expect(fixedCopyEmpty(fixed)).toBe(true);
+    expect(fixedCopyOffer(shown, fixed)).toBe(null);
+    expect(FIXED_EMPTY_MESSAGE).toBe('Nothing is left after removing the flagged sentences. Rewrite this copy by hand.');
+    const n = writes.length;
+    const r = await call('applyFixedCopy', { hash: shown.descriptionHash, expected: '' }, ext('MKT-14'));
+    expect(r).toMatchObject({ applied: false, reason: 'empty' });
+    expect(r.error).toMatch(/Rewrite it by hand/);
+    expect(writes).toHaveLength(n);
+    expect(fixedCopyEmpty({ text: 'Lumora Pay is SOC 2 certified.', empty: false })).toBe(false);
+    expect(fixedCopyEmpty(null)).toBe(false);
+  });
+
+  it('the Check tab and the panel show the empty note instead of the fixed copy actions', async () => {
+    const fs = await import('node:fs');
+    for (const f of ['index.jsx', 'issue-panel.jsx']) {
+      const ui = fs.readFileSync(new URL(`../src/frontend/${f}`, import.meta.url), 'utf8');
+      expect(ui).toContain('fixedCopyEmpty(fixed)');
+      expect(ui).toContain('{FIXED_EMPTY_MESSAGE}');
+    }
+    const check = fs.readFileSync(new URL('../src/frontend/index.jsx', import.meta.url), 'utf8');
+    expect(check).toMatch(/fixedCopyEmpty\(fixed\) \? null : \(\s*<Inline space="space.100">\s*<Button[^\n]*>Use this text<\/Button>/);
   });
 
   it('refuses when the fixed copy differs from what the viewer saw, and reports a missing edit permission', async () => {

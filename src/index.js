@@ -233,8 +233,8 @@ export async function applyFixedCopy({ key, hash, expected, actor }, { svc, atl,
   }
   if (!isPlainAdf(raw)) return refuse('formatted', COPY_FORMATTED_MESSAGE);
   const fixed = await svc.fixCopy({ text });
-  if (!fixed.text || !fixed.text.trim()) {
-    return refuse('empty', 'Nothing would be left of the description after removing the blocked claims. Edit it by hand.');
+  if (fixed.empty || !fixed.text || !fixed.text.trim()) {
+    return refuse('empty', 'Nothing would be left of the description after removing the flagged sentences. Rewrite it by hand.');
   }
   if (sameCopy(fixed.text, text)) return refuse('nothing', 'Nothing to fix in the description. ProofLedger left it as it is.');
   // The register may have changed since the panel showed the fixed copy: never write text the viewer did not see.

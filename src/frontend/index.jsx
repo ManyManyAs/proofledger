@@ -10,7 +10,7 @@ import {
 import { ClaimModal, ProposeModal, RecordModal } from './modals';
 import { OverviewTab, GettingStarted, SimulateButton, demoSetupMessage } from './overview';
 import { RecallTab } from './recall';
-import { eventAppearance, eventLabel, requesterName } from './logic';
+import { FIXED_EMPTY_MESSAGE, eventAppearance, eventLabel, fixedCopyEmpty, requesterName } from './logic';
 import {
   leadDaysValue, parseLeadDays, parseBrandTerms, brandTermsText, brandTermsChanged, DEFAULT_BRAND_TERMS,
 } from './settingsLogic';
@@ -160,12 +160,15 @@ function CheckTab({ call, onOpen, onPropose }) {
           <Stack space="space.100">
             <Inline space="space.100" alignBlock="center">
               <Heading size="small">Fixed copy</Heading>
-              <Lozenge appearance={fixed.statusAfter === 'PASS' ? 'success' : 'moved'}>{fixed.statusAfter}</Lozenge>
+              {fixedCopyEmpty(fixed) ? null : <Lozenge appearance={fixed.statusAfter === 'PASS' ? 'success' : 'moved'}>{fixed.statusAfter}</Lozenge>}
             </Inline>
-            <Text>{fixed.text}</Text>
-            <Inline space="space.100">
-              <Button onClick={() => { setText(fixed.text); setFixed(null); setResult(null); }}>Use this text</Button>
-            </Inline>
+            {fixedCopyEmpty(fixed) ? <SectionMessage appearance="warning"><Text>{FIXED_EMPTY_MESSAGE}</Text></SectionMessage> : null}
+            {fixedCopyEmpty(fixed) ? null : <Text>{fixed.text}</Text>}
+            {fixedCopyEmpty(fixed) ? null : (
+              <Inline space="space.100">
+                <Button onClick={() => { setText(fixed.text); setFixed(null); setResult(null); }}>Use this text</Button>
+              </Inline>
+            )}
             <Text size="small">{fixed.changes.length} change{fixed.changes.length === 1 ? '' : 's'}: {fixed.changes.map((c) => `${String(c.verdict).replace(/_/g, ' ')}${c.claimKey ? ` ${c.claimKey}` : ''}`).join(', ')}</Text>
           </Stack>
         </Box>

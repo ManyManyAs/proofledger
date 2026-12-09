@@ -343,10 +343,17 @@ export const sameCopy = (a, b) => copyLines(a) === copyLines(b);
 
 export const COPY_FORMATTED_MESSAGE = 'This description has formatting ProofLedger will not overwrite. Copy the fixed text instead.';
 
+export const FIXED_EMPTY_MESSAGE = 'Nothing is left after removing the flagged sentences. Rewrite this copy by hand.';
+
+// True when the fix removed every sentence: there is no fixed copy to show, use or apply.
+export function fixedCopyEmpty(fixed) {
+  return !!fixed && (!!fixed.empty || !String(fixed.text || '').trim());
+}
+
 // What the panel offers under the fixed copy: 'apply' (the button), 'formatted' (the refusal note) or null.
 export function fixedCopyOffer(data, fixed) {
   if (!data || !fixed || data.managed || !data.hasDescription) return null;
-  if (!fixed.text || !String(fixed.text).trim() || sameCopy(fixed.text, data.text)) return null;
+  if (fixedCopyEmpty(fixed) || !fixed.text || !String(fixed.text).trim() || sameCopy(fixed.text, data.text)) return null;
   return data.descriptionFormatted ? 'formatted' : 'apply';
 }
 

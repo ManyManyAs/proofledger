@@ -125,6 +125,21 @@ describe('a stale claim goes back through approval, and the pinned quote is re-v
 describe('fixCopy output', () => {
   const fix = async (text) => (await svc.fixCopy({ text, now: DEMO_NOW }));
 
+  it('flags copy fixed down to nothing as empty, and only then', async () => {
+    const r = await fix('Real-time FX hedging is now available.');
+    expect(r).toMatchObject({ text: '', empty: true });
+    expect((await fix('We are carbon neutral. Lumora Pay has a SOC 2 Type II report.')).empty).toBe(false);
+  });
+
+  it('drops the answer lead-in left behind by a removed question', async () => {
+    const r = await fix('Is real-time FX hedging available? Yes: Lumora Pay has a SOC 2 Type II report.');
+    expect(r.text).toBe('Lumora Pay has a SOC 2 Type II report.');
+    expect(r.statusAfter).toBe('PASS');
+    // A removed statement leaves a following "Yes" alone.
+    expect(spliceClean('Is it fast? Yes, it is.', 0, 11, '')).toBe(' It is.');
+    expect(spliceClean('It is fast. Yes, it is.', 0, 11, '')).toBe(' Yes, it is.');
+  });
+
   it('removes a prohibited phrase whose replacement claim has expired', async () => {
     const r = await fix('We are carbon neutral. Lumora Pay has a SOC 2 Type II report.');
     expect(r.text).toBe('Lumora Pay has a SOC 2 Type II report.');

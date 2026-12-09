@@ -207,6 +207,7 @@ describe('agent input handling', () => {
     const r = await d.svc.fixCopy({ text: 'Real-time FX hedging is now available.' });
     expect(r.text).toBe('');
     expect(r.statusAfter).toBe('PASS');
+    expect(r.empty).toBe(true);
   });
 
   it('proposed channels are split, trimmed, lower cased and kept to the channels in Settings', async () => {

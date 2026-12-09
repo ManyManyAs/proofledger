@@ -189,7 +189,8 @@ export function createService({ store, atl }) {
           after = await svc.check({ ...args, text: out, allowEmpty: true });
         }
       }
-      return { text: out, changes: changes.reverse(), statusBefore: res.status, statusAfter: after.status };
+      // empty: every sentence was removed. There is no copy to use, so callers say to rewrite it by hand.
+      return { text: out, changes: changes.reverse(), statusBefore: res.status, statusAfter: after.status, empty: !out.trim() };
     },
 
     async lookup({ query, limit }) {
@@ -980,6 +981,11 @@ export function spliceClean(text, start, end, replacement) {
     after = after.replace(/^([a-z])/, (m) => m.toUpperCase());
   } else if (atSentenceStart && /^\s*[.!?]/.test(after)) {
     after = after.replace(/^\s*[.!?]+/, '');
+  }
+  // A removed question leaves its answer's lead-in behind: "[Is X?] Yes: Lumora ..." -> "Lumora ...".
+  if (original.trim().endsWith('?')) {
+    after = after.replace(/^(\s*)(?:yes|absolutely|indeed|of course)[ \t]*[:,!.][ \t]+(?=\S)/i, '$1')
+      .replace(/^(\s*)([a-z])/, (m, ws, c) => ws + c.toUpperCase());
   }
   // A removed list item leaves its bare marker ("- ", "2. ") behind: drop that line.
   const lineStart = before.lastIndexOf('\n') + 1;
