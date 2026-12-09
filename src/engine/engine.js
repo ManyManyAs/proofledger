@@ -708,8 +708,10 @@ function approvedPair(seg, judge, register, opts, ctx) {
     const fs = parts.map(judge);
     if (!fs.every((f) => f && f.verdict === 'APPROVED' && f.claimKey && f.confidence === 'high')) continue;
     if (fs[0].claimKey === fs[1].claimKey) continue;
-    const both = register.filter((c) => c.key === fs[0].claimKey || c.key === fs[1].claimKey);
-    if (unexplained(seg.text, both, ctx).any) continue;
+    // Each half must be explained by its own claim: otherwise a figure or standard from one half
+    // excuses the other ("99.95% uptime SLA and ... encrypted ... 100% of the time").
+    const own = fs.map((f) => register.filter((c) => c.key === f.claimKey));
+    if (parts.some((p, i) => unexplained(p.text, own[i], ctx).any)) continue;
     return fs;
   }
   return null;

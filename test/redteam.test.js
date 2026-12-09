@@ -55,6 +55,9 @@ export const RED_TEAM = [
   ['multi', 'Lumora Pay is ISO 27001 certified and FedRAMP authorized.', 'UNREGISTERED'],
   ['multi', 'Lumora Pay is ISO 27001 certified with 99.99% uptime.', 'NUMBER_MISMATCH'],
   ['multi', 'Trusted by 4,000 businesses and 99.99% uptime.', 'NUMBER_MISMATCH'],
+  // Two approved claims split at "and": a figure or standard from one half must not excuse the other.
+  ['multi', 'The Lumora Pay API has a 99.95% uptime SLA and customer data is encrypted at rest with AES-256 and in transit with TLS 1.2+ 100% of the time.', 'UNREGISTERED'],
+  ['multi', 'Lumora Pay is ISO 27001 certified and customer data is encrypted at rest with AES-256 and in transit with TLS 1.2+ per ISO 27001.'],
   // Characters that hide a prohibited wording from the matcher but not from the reader.
   ['hidden', 'Lumora Pay is carbon  neutral.', 'PROHIBITED'],
   ['hidden', 'Lumora Pay is SOC  2 certified.', 'PROHIBITED'],
