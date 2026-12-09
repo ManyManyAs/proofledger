@@ -107,7 +107,7 @@ function ClaimsCheck() {
             <Heading size="xsmall">Fixed copy</Heading>
             <Lozenge appearance={fixed.statusAfter === 'PASS' ? 'success' : 'moved'}>{fixed.statusAfter}</Lozenge>
           </Inline>
-          <Text>{fixed.text || '(nothing left after removing blocked claims)'}</Text>
+          {fixed.text ? fixed.text.split(/\n+/).filter((l) => l.trim()).map((l, i) => <Text key={i}>{l}</Text>) : <Text>(nothing left after removing blocked claims)</Text>}
           <Text size="small">{fixed.changes.length ? `${fixed.changes.length} change${fixed.changes.length === 1 ? '' : 's'}: ${fixed.changes.map((c) => `${String(c.verdict).replace(/_/g, ' ')}${c.claimKey ? ` ${c.claimKey}` : ''}`).join(', ')}` : 'No automatic changes. A person needs to decide on the flagged sentences.'}</Text>
           <Text size="small">Copy it into the issue yourself. ProofLedger does not edit the issue.</Text>
         </Stack>

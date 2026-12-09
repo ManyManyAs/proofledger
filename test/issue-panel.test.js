@@ -66,7 +66,7 @@ describe('buildIssueCheck', () => {
     const r = await buildIssueCheck({ key: 'A-1', fields: { summary: 'Hello', description: 'World' } }, svc);
     expect(svc.check).toHaveBeenCalledWith({ text: 'Hello\nWorld' });
     expect(r).toEqual({
-      issueKey: 'A-1', status: 'FIX', summary: 'FIX: 1 claim', text: 'Hello\nWorld', gateWouldBlock: false,
+      issueKey: 'A-1', status: 'FIX', summary: 'FIX: 1 claim', text: 'World', gateWouldBlock: false,
       findings: [{ verdict: 'NEEDS_QUALIFIER', status: 'FIX', claimKey: 'CLM-2', text: 'x', why: 'y', suggestedText: 'z' }],
     });
   });

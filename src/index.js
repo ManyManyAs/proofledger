@@ -147,11 +147,12 @@ export async function buildIssueCheck(issue, svc) {
   }
   const text = issueText(issue);
   const res = await svc.check({ text });
+  const description = adfToText((issue && issue.fields && issue.fields.description) || null);
   return {
     issueKey: (issue && issue.key) || null,
     status: res.status,
     summary: res.summary,
-    text,
+    text: description || text,
     findings: (res.findings || []).map((f) => ({
       verdict: f.verdict, status: f.status || null, claimKey: f.claimKey || null, text: f.text,
       why: f.why || null, suggestedText: f.suggestedText || null,
@@ -221,7 +222,7 @@ rw('seedEvidencePage', async (p, c, { svc }) => svc.seedEvidencePage(actorOf(c))
 export async function ensureDemoTask(store, atl) {
   const settings = await store.getSettings();
   if (!settings.recallProjectKey || !atl || !atl.createIssue) return null;
-  const description = `${DEMO_COPY}\n\nOpen the Claims check panel on this issue to see what ProofLedger thinks of this copy.`;
+  const description = DEMO_COPY;
   try {
     if (settings.demoTaskKey && atl.updateIssue) {
       try {
