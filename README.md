@@ -1,77 +1,125 @@
 # ProofLedger
 
-**An approved product-claims register for Jira and Confluence, enforced wherever copy is written: in Rovo, over MCP, and in your Jira workflows.**
+**A register of approved product claims for Jira and Confluence, tied to evidence and enforced wherever copy gets written: in Jira, in Confluence, in Rovo and over MCP.**
 
-Marketing, sales and PR teams constantly repeat product claims: "SOC 2 Type II", "99.95% uptime SLA", "40% faster reconciliation", "trusted by 4,000 businesses". Each claim is true only while its evidence holds. When a certificate lapses, a benchmark is superseded or a release is rolled back, the claim keeps living in web pages, decks and emails. ProofLedger keeps the list of what you are allowed to say, ties every claim to its evidence, and pulls the claim (and every place it was published) the moment that evidence changes.
+Marketing, sales and PR repeat claims like "SOC 2 Type II", "99.95% uptime" or "trusted by 4,000 businesses", and each one is only true while its evidence holds. When a report lapses or a release is rolled back, nobody knows which web pages, decks and emails now say something false.
+
+## For judges: 10 minute test path
+
+You need a Jira + Confluence site where you are an admin. Each step lists what you should see.
+
+1. **Install.** Installation link: see the Devpost submission. Install on both Jira and Confluence.
+   *Expected:* ProofLedger appears under **Apps** in Jira.
+2. **Set up the demo.** In Jira open **Apps > ProofLedger** and click **Set up the Lumora Pay demo**. In the **Getting started** checklist, pick a Jira project for recall tasks.
+   *Expected:* a register of 26 claims for the fictional company Lumora Pay, a Confluence page "Lumora Pay: Security & Compliance Facts" that the claims are pinned to, one sample publication (the Security page), and all three checklist items ticked.
+3. **Overview.** Open the **Overview** tab.
+   *Expected:* tiles for approved, stale or expired, waiting approval and open recalls, a status donut, claims by category, and claims expiring soon.
+4. **Check copy.** Open **Check**. The sample Lumora Pay launch copy is already in the box. Click **Check copy**.
+   *Expected:* **BLOCKED**, with 2 PROHIBITED ("best payments platform", "SOC 2 certified"), 1 NUMBER MISMATCH ("3x faster" against the approved "up to 40% faster") and 1 STALE (real-time FX hedging). Click **Fix with approved wording**: the fixed copy uses the approved wording and drops the stale claim, and its status is PASS.
+5. **Approvals and the two-person rule.** Open **Approvals**, open **CLM-26** (requested by Marcus Lee), check the evidence and approve it.
+   *Expected:* CLM-26 becomes approved and the Audit tab records who approved which wording on which evidence. Now click **Propose claim** in Register, send your own claim for approval, open it from Approvals.
+   *Expected:* approving is blocked: "Two-person rule: someone else must approve this claim."
+6. **Simulate evidence change.** Back on **Overview**, click **Simulate evidence change**. This removes a pinned sentence from the evidence page and runs the cascade at once.
+   *Expected:* CLM-1 ("Lumora Pay has a SOC 2 Type II report") turns **STALE** and a recall task opens in your recall project, listing the Security page publication. In Confluence, a page with the ProofLedger claim macro for CLM-1 turns red, and the ProofLedger byline on the evidence page shows CLM-1 as stale.
+7. **Workflow gate** (company-managed project). **Project settings > Workflows**, edit the workflow, select a transition (for example to Done), **Validators > Add validator > ProofLedger claims gate**, then publish the workflow. Create an issue with the description "Lumora Pay is SOC 2 certified." and run that transition.
+   *Expected:* the transition is refused with "ProofLedger blocked this transition. PROHIBITED CLM-1: ..." and a pointer to the Check tab.
+8. **Claims check issue panel.** On the same issue, open the **Claims check** panel.
+   *Expected:* the same verdicts, the fixed copy, and a warning that the publish gate will block the transition.
+9. **Rovo.** Rovo must be enabled on the site. In Rovo chat pick **Claims Counsel** and try a starter: "Can we say we are SOC 2 certified?", "What did we publish that is now stale?" or "Give me approved claims for a sales email".
+   *Expected:* answers built from the register, with verdicts and approved wording. It never softens a BLOCKED result.
+10. **MCP.** A site admin opens admin.atlassian.com > **Apps > Sites > Connected apps > ProofLedger** and turns on **Expose tools to MCP-compatible apps**. Add this to your MCP client (Claude, Cursor, VS Code) and sign in with OAuth when asked:
+
+    ```json
+    {
+      "mcpServers": {
+        "proofledger": { "url": "https://mcp.atlassian.com/forge/8d2dc93c-bc10-41f8-a95e-ac112f2fb2b2" }
+      }
+    }
+    ```
+
+    Sample prompt: *"Use ProofLedger to get the claims kit for a sales email about security, write a 3 sentence email from it, then check it."*
+    *Expected:* the client calls `get-claims-kit` and `check-copy` and returns copy that passes.
+
+To start over at any time: **Settings > Reset demo**. It restores the 26 claims, the evidence page and the sample publication.
 
 ## What it does
 
-| | |
+| Feature | What it does |
 |---|---|
 | **Register** | Approved wording, aliases, prohibited variants, required qualifiers, allowed channels, expiry, owner and approver for every claim. Lives in Jira (global page). |
+| **Overview** | Status tiles, a status donut, claims by category, the latest stale claim with its recall, and claims expiring soon. |
 | **Evidence pinning** | Each claim is pinned to a sentence on a Confluence page or to a Jira release (fix version). |
-| **Cascade** | Evidence changes -> the claim goes **STALE** -> a recall task is opened in Jira listing every recorded publication of that claim. Triggers: quoted sentence edited/removed, page deleted/trashed, Jira version un-released / archived / deleted, claim expiry. |
-| **Copy checker** | Deterministic engine: splits copy into sentences and clauses, finds objective claims (certifications, security, performance, numbers, superlatives, environmental, pricing, AI...), matches them to the register and returns `PASS / FIX / BLOCKED` with a verdict per sentence: `APPROVED`, `APPROVED_CHANNEL_MISMATCH`, `NEEDS_QUALIFIER`, `NUMBER_MISMATCH`, `NEEDS_REVIEW`, `UNREGISTERED`, `STALE`, `EXPIRED`, `PROHIBITED`. Every finding carries a confidence (high, medium, low). A sentence that is only close to a registered claim gets `NEEDS_REVIEW`: the engine does not guess and does not rewrite it, a person decides. |
+| **Cascade** | Evidence changes, the claim goes **STALE**, and a recall task opens in Jira listing every recorded publication of that claim. Triggers: quoted sentence edited or removed, page deleted or trashed, Jira version unreleased, archived or deleted, claim expiry. |
+| **Renewal reminders** | Every day, approved claims that expire within the lead time (Settings, default 30 days) get one "Renew evidence" task. |
+| **Copy checker** | Deterministic engine: splits copy into sentences and clauses, finds objective claims (certifications, security, performance, numbers, superlatives, environmental, pricing, AI) and matches them to the register. Returns `PASS / FIX / BLOCKED` with a verdict per sentence: `APPROVED`, `APPROVED_CHANNEL_MISMATCH`, `NEEDS_QUALIFIER`, `NUMBER_MISMATCH`, `NEEDS_REVIEW`, `UNREGISTERED`, `STALE`, `EXPIRED`, `PROHIBITED`, each with a confidence. A sentence that is only close to a claim gets `NEEDS_REVIEW`: the engine does not guess, a person decides. Brand names set in Settings are ignored when matching, so "Lumora Pay is SOC 2 certified" and "We are SOC 2 certified" match the same claim. |
 | **Auto-fix** | Rewrites copy with approved wording and removes stale claims. Leaves `NEEDS_REVIEW` sentences alone. |
-| **Approvals** | Draft -> sent for approval -> approved or rejected with a reason. The approver signs off once on the exact wording and the evidence version; after that every team reuses the claim. Two-person rule: whoever drafts or requests a claim cannot approve it. Editing the wording or evidence of an approved claim voids the approval and sends it back. |
+| **Approvals** | Draft, sent for approval, then approved or rejected with a reason. The approver signs off once on the exact wording and evidence version; then every team can reuse the claim. Two-person rule: whoever drafts or requests a claim cannot approve it. Editing the wording or evidence of an approved claim sends it back for approval. |
 | **Audit log** | Every proposal, approval, rejection, evidence change and recall, with who and when. Export to a Confluence page for auditors who do not use the app. |
-| **MCP server** | 9 tools exposed through Forge `rovo:mcp`, usable from any MCP client (Claude, Cursor, VS Code...) via `https://mcp.atlassian.com/forge/<appId>` with OAuth 2.1. |
-| **Rovo agent** | *Claims Counsel* reviews copy in Jira and Confluence chats, explains each finding and proposes compliant wording. |
-| **Workflow gate** | A Jira workflow validator blocks transitions (e.g. "Ready to publish") when the issue's copy contains BLOCKED claims. |
+| **Workflow gate** | A Jira workflow validator blocks a transition (for example "Ready to publish") when the issue summary or description contains BLOCKED claims. |
+| **Claims check issue panel** | Checks the issue summary and description, shows the verdicts and fixed copy, and warns before the publish gate blocks the transition. |
 | **Confluence byline** | Every page shows its claims status, or "Evidence for N claims" on evidence pages. |
+| **Approved claim macro** | Embeds an approved claim in a Confluence page. It turns red when the claim goes stale or expires. |
+| **Rovo agent** | *Claims Counsel* writes from the claims kit, checks copy in Jira and Confluence chats, explains each finding, proposes compliant wording and records publications. |
+| **MCP server** | 9 tools exposed through Forge `rovo:mcp`, usable from any MCP client via `https://mcp.atlassian.com/forge/<appId>` with OAuth 2.1. |
 
 ## MCP tools
 
 | Tool | Purpose |
 |---|---|
-| `check-copy` | Check copy, optional channel and model-extracted claims; returns status, findings and an instruction for the calling agent. |
+| `check-copy` | Check copy, with an optional channel and claims the model extracted. Returns status, findings and an instruction for the calling agent. |
 | `fix-copy` | Return the copy rewritten with approved wording. |
-| `lookup-claim` | "Can we say X?" - fuzzy search of the register. |
-| `get-claim` | Full record of a claim: wording, evidence, channels, expiry, history. |
+| `lookup-claim` | "Can we say X?": fuzzy search of the register. |
+| `get-claim` | Full record of a claim: wording, prohibited variants, evidence, channels, expiry, history. |
 | `list-claims` | Register filtered by status or category. |
-| `list-stale-claims` | What cannot be said right now, and why. |
-| `propose-claim` | Propose a new claim as a draft for review. |
-| `record-publication` | Record where approved copy was published, so a future recall can find it. |
-| `get-claims-kit` | Writing brief for a channel and topic: approved, in-date claims with required words and phrases to avoid. Write from it, then check. |
+| `list-stale-claims` | What cannot be said right now, why, and the open recall tasks. |
+| `propose-claim` | Propose a new claim as a draft. Nobody can use it until an approver approves it. |
+| `record-publication` | Record where approved copy was published, so a later recall can find it. Refuses BLOCKED copy. |
+| `get-claims-kit` | Writing brief for a channel and topic: approved, in-date claims with words that must be included and phrases to avoid. Write from it, then check. |
+
+## Scopes and why
+
+| Scope | Why |
+|---|---|
+| `storage:app` | Keep the register, history, publications and settings in Forge storage. |
+| `read:jira-work` | Read issues for the workflow gate, and projects and versions for recall tasks and release evidence. |
+| `write:jira-work` | Create recall and renewal tasks. |
+| `read:page:confluence` | Read evidence pages to check that pinned quotes are still there. |
+| `read:confluence-content.summary` | Read page summaries (title, version) when finding the demo evidence page and the register mirror. |
+| `read:space:confluence` | Find a space to create the demo evidence page and the register mirror in. |
+| `write:page:confluence` | Write the register mirror, the demo evidence page and audit exports. |
 
 ## Architecture
 
-- **Forge, Runs on Atlassian**: no external egress; all data stays in Forge storage (Custom Entities with indexes by status, evidence page and Jira version) and Atlassian REST APIs.
-- **One register, two products**: Forge storage is per installation, so the register lives in the Jira installation. It is mirrored to a "ProofLedger Register" Confluence page (human-readable table + content properties) for the Confluence byline and Rovo in Confluence; writes made from Confluence are queued in an outbox that Jira drains every 5 minutes.
-- **Evidence watcher**: every 5 minutes the Jira side compares evidence page versions and re-checks the pinned quotes; Jira version events are handled in real time.
-- **Deterministic engine** (`src/engine`): normalisation, synonym and number handling (qualifiers "up to", "over", approximations), trigram similarity, risk lexicon. 152 unit and golden tests.
+- **Forge, Runs on Atlassian**: no external egress. All data stays in Forge storage (Custom Entities indexed by status, evidence page and Jira version) and Atlassian REST APIs.
+- **One register, two products**: Forge storage is per installation, so the register lives in the Jira installation. It is mirrored to a "ProofLedger Register" Confluence page (a readable table plus content properties) that the Confluence byline and Rovo in Confluence read. Writes made from Confluence go to an outbox that Jira drains every 5 minutes.
+- **Evidence watcher**: every 5 minutes the Jira side compares evidence page versions and re-checks the pinned quotes. Jira version events are handled in real time.
+- **Deterministic engine** (`src/engine`): normalisation, synonyms and number handling ("up to", "over", approximations), trigram similarity, risk lexicon. 322 tests (`npx vitest run`), including a red-team suite of 35 adversarial sentences (negation, brand padding, number tricks, time ceilings, unapproved claims riding along with approved ones) with zero false approvals, plus controls that must stay approved.
 
 ```
 src/
   engine/      normalize.js, lexicon.js, engine.js   copy checker
   store/       store.js                              Custom Entities + memory backend for tests
-  cascade.js                                         stale / recall logic
+  cascade.js                                         stale, recall and renewal logic
   snapshot.js                                        Jira -> Confluence register mirror + outbox
   service.js                                         use cases shared by UI, Rovo and MCP
   atlassian.js                                       Jira / Confluence REST
-  frontend/    index.jsx (Jira global page), byline.jsx
+  frontend/    index.jsx (Jira global page), overview.jsx, recall.jsx, modals.jsx, byline.jsx
   demo/        lumora.js                             demo register for "Lumora Pay"
 ```
 
-## Try it
+## Privacy
 
-1. Install the app on a Jira + Confluence site.
-2. Open **Apps -> ProofLedger** in Jira -> **Settings** -> *Load Lumora Pay demo register*, then *Create demo evidence page in Confluence*, and pick a recall project. *Reset demo* brings the register, the evidence page and a sample publication back to a clean state at any time.
-3. **Check** tab: paste `Lumora Pay is SOC 2 certified and reconciles payouts 60% faster.` -> BLOCKED / FIX with approved wording.
-4. **Approvals**: on a check result, *Propose as a claim* on an UNREGISTERED sentence, add evidence, *Send for approval*. A second person approves it with a note; the **Audit** tab shows the record and *Export to Confluence* freezes it as a page.
-5. Edit the demo evidence page in Confluence and delete the SOC 2 sentence -> within minutes CLM-1 turns STALE and a recall task appears in Jira.
-6. In Rovo chat pick **Claims Counsel** and ask it to check a blog post.
-7. External MCP: a site admin enables *Expose tools to MCP-compatible apps* for ProofLedger in admin.atlassian.com (Apps -> Sites -> Connected apps), then add `https://mcp.atlassian.com/forge/8d2dc93c-bc10-41f8-a95e-ac112f2fb2b2` to your MCP client.
+See [PRIVACY.md](PRIVACY.md). ProofLedger is Runs on Atlassian eligible: it declares no egress, sends nothing to the developer or third parties, and stores Atlassian account IDs only.
 
 ## Development
 
 ```
 npm install
-npm test            # vitest, 152 tests
+npx vitest run      # 322 tests
 forge lint
 forge deploy -e development
 forge install --site <site>.atlassian.net --product jira
 forge install --site <site>.atlassian.net --product confluence
 ```
 
-ProofLedger gives compliance guidance based on your own register; it is not legal advice.
+ProofLedger gives compliance guidance based on your own register. It is not legal advice.
