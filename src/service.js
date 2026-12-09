@@ -370,13 +370,22 @@ export function createService({ store, atl }) {
         numberTo: (suggestion && suggestion.numberTo) || null,
       });
       if (!ev.pageId || !ev.quote) return base;
-      if (ev.suggestion && ev.suggestion.sentence) return done(ev.suggestion, { quotePresent: false });
-      if (!atl || !atl.getPage) return base;
-      const page = await atl.getPage(String(ev.pageId));
+      const stored = ev.suggestion && ev.suggestion.sentence ? ev.suggestion : null;
+      // Without page access (the Confluence side) the stored suggestion is the best we have.
+      if (!atl || !atl.getPage) return stored ? done(stored, { quotePresent: false }) : base;
+      // Always read the page: it may have been edited again since the suggestion was stored.
+      let page;
+      try {
+        page = await atl.getPage(String(ev.pageId));
+      } catch (e) {
+        if (stored) return done(stored, { quotePresent: false });
+        throw e;
+      }
       if (!page) return { ...base, pageMissing: true };
       const pageUrl = base.pageUrl || page.url || null;
       const text = htmlToText(page.body);
       if (quoteStillPresent(ev.quote, text)) return { ...base, pageUrl, quotePresent: true };
+      if (stored && quoteStillPresent(stored.sentence, text)) return done(stored, { pageUrl, quotePresent: false });
       const others = (await store.claimsByPage(String(ev.pageId)).catch(() => []))
         .filter((o) => o.key !== claim.key).map((o) => o.evidence && o.evidence.quote).filter(Boolean);
       return done(evidenceSuggestion({ quote: ev.quote, text, version: page.version || null, otherQuotes: others }), { pageUrl, quotePresent: false });

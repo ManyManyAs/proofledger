@@ -106,8 +106,9 @@ export const listStaleAction = action(async (p, c, { svc }) => ({
 }));
 
 // Pages and issues that still use a claim's wording, recorded as publications or not.
-export const findCopiesAction = action(async (p, c, { svc }) => {
-  if (typeof svc.blastRadius !== 'function') return { error: 'Copy search runs from ProofLedger in Jira, where the register lives.' };
+// From Confluence the register is a snapshot without publications, so every copy would look unrecorded.
+export const findCopiesAction = action(async (p, c, { svc, remote }) => {
+  if (remote || typeof svc.blastRadius !== 'function') return { error: 'Copy search runs from ProofLedger in Jira, where the register lives.' };
   const r = await svc.blastRadius(String(p.claim_key || '').trim().toUpperCase());
   return {
     claimKey: r.claimKey || p.claim_key, searched: r.phrases || [],

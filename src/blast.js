@@ -28,6 +28,12 @@ export function cleanPhrase(s) {
 // Distinctive phrases for a claim: approved wording first, then the prohibited variants, then the
 // allowed variants, at most MAX_PHRASES. Very short or number-only phrases match too much.
 export function searchPhrases(claim, max = MAX_PHRASES) {
+  return searchTerms(claim, max).map((t) => t.phrase);
+}
+
+// The same, keeping each phrase's original wording: cleaning drops characters such as "%", so a
+// result is matched against the wording as written ("99.95% uptime SLA"), with the phrase as a fallback.
+export function searchTerms(claim, max = MAX_PHRASES) {
   if (!claim) return [];
   const variant = (v) => (typeof v === 'string' ? v : v && v.text);
   const candidates = [
@@ -39,11 +45,12 @@ export function searchPhrases(claim, max = MAX_PHRASES) {
   const seen = new Set();
   for (const c of candidates) {
     const p = cleanPhrase(c);
+    const original = String(c || '').replace(/\s+/g, ' ').trim();
     if (p.length < 5 || /^[\d\s.]+$/.test(p)) continue;
     const k = p.toLowerCase();
     if (seen.has(k)) continue;
     seen.add(k);
-    out.push(p);
+    out.push({ phrase: p, original: original || p });
     if (out.length >= max) break;
   }
   return out;
@@ -94,7 +101,8 @@ function errorText(e) {
 // Search Confluence and Jira for the claim's wording. One failing product does not hide the other:
 // its error is returned in `errors` next to whatever the other found.
 export async function findBlastRadius({ claim, usages = [], atl, limit = MAX_RESULTS } = {}) {
-  const phrases = searchPhrases(claim);
+  const terms = searchTerms(claim);
+  const phrases = terms.map((t) => t.phrase);
   const out = { claimKey: claim && claim.key, status: claim && claim.status, phrases, results: [], errors: [] };
   if (!phrases.length || !atl) return finish(out);
   const excludeIds = claim.evidence && claim.evidence.pageId ? [String(claim.evidence.pageId)] : [];
@@ -108,7 +116,9 @@ export async function findBlastRadius({ claim, usages = [], atl, limit = MAX_RES
       : [],
   ]);
 
-  const matchedIn = (text) => phrases.filter((p) => containsNormalized(text, p));
+  const matchedIn = (text) => terms
+    .filter((t) => containsNormalized(text, t.original) || containsNormalized(text, t.phrase))
+    .map((t) => t.original);
   const seen = new Set();
   for (const p of pages || []) {
     if (!p || !p.id || isManagedPage(p, excludeIds) || seen.has(`p${p.id}`)) continue;

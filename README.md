@@ -22,7 +22,7 @@ You need a Jira + Confluence site where you are an admin. Each step lists what y
    *Expected:* CLM-26 becomes approved and the Audit tab records who approved which wording on which evidence. Now click **Propose claim** in Register, enter any wording and an evidence link (any https:// URL), and click Propose. The claim opens, and the two-person rule stops you approving your own proposal.
    *Expected:* approving is blocked: "Two-person rule: someone else must approve this claim."
 6. **Simulate evidence change.** Back on **Overview**, click **Simulate evidence change**. This removes a pinned sentence from the evidence page and runs the cascade at once.
-   *Expected:* CLM-1 ("Lumora Pay has a SOC 2 Type II report") turns **STALE** and a recall task opens in your recall project, listing the Security page publication. The ProofLedger byline on the evidence page shows CLM-1 as stale. Optional: on any Confluence page insert the **ProofLedger claim** macro with key CLM-1 before you simulate; after the simulation, reload the page and the macro turns red with the reason. Then open **Recall** and click **Find unrecorded copies** on CLM-13 ("Real-time FX hedging is now available"): it lists the Jira issues that use this stale wording although nobody recorded them as publications.
+   *Expected:* CLM-1 ("Lumora Pay has a SOC 2 Type II report") turns **STALE** and a recall task opens in your recall project, listing the Security page publication. The ProofLedger byline on the evidence page shows CLM-1 as stale. Optional: on any Confluence page insert the **ProofLedger claim** macro with key CLM-1 before you simulate; after the simulation, reload the page and the macro turns red with the reason. Then open **Recall** and click **Find unrecorded copies** on CLM-13 ("Real-time FX hedging is now available"): it lists Jira issues that use this stale wording although nobody recorded them as publications.
 7. **Workflow gate** (company-managed project). **Project settings > Workflows**, edit the workflow, select a transition (for example to Done), **Validators > Add validator > ProofLedger claims gate**, then publish the workflow. Create an issue with the description "Lumora Pay is SOC 2 certified." and run that transition.
    *Expected:* the transition is refused with "ProofLedger blocked this transition because the copy uses claims that cannot be published: CLM-1 (PROHIBITED). Open the "Claims check" panel on this issue to see why and get fixed copy."
 8. **Claims check issue panel.** Open the demo task "Launch page copy: Lumora Pay Wallets" (or the issue from step 7) and open **Claims check** from the issue's apps button.
@@ -105,7 +105,7 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 - **Forge, Runs on Atlassian**: no external egress. All data stays in Forge storage (Custom Entities indexed by status, evidence page and Jira version) and Atlassian REST APIs.
 - **One register, two products**: Forge storage is per installation, so the register lives in the Jira installation. It is mirrored to a "ProofLedger Register" Confluence page (a readable table plus content properties) that the Confluence byline and Rovo in Confluence read. Writes made from Confluence go to an outbox that Jira drains every 5 minutes.
 - **Evidence watcher**: every 5 minutes the Jira side compares evidence page versions and re-checks the pinned quotes. Jira version events are handled in real time.
-- **Deterministic engine** (`src/engine`): normalisation, synonyms and number handling ("up to", "over", approximations), trigram similarity, risk lexicon. 576 tests (`npx vitest run`), including a red-team suite of 35 adversarial sentences (negation, brand padding, number tricks, time ceilings, unapproved claims riding along with approved ones) with zero false approvals, plus controls that must stay approved.
+- **Deterministic engine** (`src/engine`): normalisation, synonyms and number handling ("up to", "over", approximations), trigram similarity, risk lexicon. 584 tests (`npx vitest run`), including a red-team suite of 35 adversarial sentences (negation, brand padding, number tricks, time ceilings, unapproved claims riding along with approved ones) with zero false approvals, plus controls that must stay approved.
 
 ```
 src/
@@ -128,7 +128,7 @@ See [PRIVACY.md](PRIVACY.md). ProofLedger is Runs on Atlassian eligible: it decl
 
 ```
 npm install
-npx vitest run      # 576 tests
+npx vitest run      # 584 tests
 forge lint
 forge deploy -e development
 forge install --site <site>.atlassian.net --product jira

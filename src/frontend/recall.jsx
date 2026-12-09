@@ -84,7 +84,7 @@ function UnrecordedCopies({ call, claimKey }) {
   );
 }
 
-export function RecallTab({ call, onOpen, refreshKey }) {
+export function RecallTab({ call, onOpen, refreshKey, reload }) {
   const [items, setItems] = useState(null);
   const [localTick, setLocalTick] = useState(0);
   useEffect(() => { call('getRecall', {}).then((r) => setItems((r && r.items) || [])).catch(() => setItems([])); }, [refreshKey, localTick]);
@@ -105,7 +105,7 @@ export function RecallTab({ call, onOpen, refreshKey }) {
             </Inline>
             <Pressable xcss={pressText} onClick={() => onOpen(it.claimKey)}><Text weight="semibold">{it.canonical}</Text></Pressable>
             {it.status === 'stale' && it.evidenceQuote
-              ? <EvidenceChange call={call} claimKey={it.claimKey} reason={it.reason} refreshKey={refreshKey} onRepinned={() => setLocalTick((n) => n + 1)} />
+              ? <EvidenceChange call={call} claimKey={it.claimKey} reason={it.reason} refreshKey={refreshKey} onRepinned={() => { setLocalTick((n) => n + 1); if (reload) reload(); }} />
               : <Text>{it.reason || 'No reason recorded.'}</Text>}
             <Timeline call={call} claimKey={it.claimKey} refreshKey={refreshKey} />
             <Usages usages={it.usages || []} />

@@ -113,6 +113,20 @@ describe('findBlastRadius', () => {
     expect(by['REC-3']).toEqual(['SOC 2 compliant']);
   });
 
+  it('an exact hit with a percent sign lists the original wording', async () => {
+    const sla = LUMORA_CLAIMS.find((c) => c.canonical.includes('99.95%'));
+    const atl = fakeAtl({
+      pages: [{ id: '4001', title: 'API overview', url: '/wiki/spaces/MKT/pages/4001', excerpt: 'The Lumora Pay API has a 99.95% uptime SLA for every plan.' }],
+      issues: [{ id: '20', key: 'MKT-9', title: 'Pricing page', labels: [], text: 'We promise 100% uptime and a 99.95% availability SLA.' }],
+    });
+    const r = await findBlastRadius({ claim: sla, atl });
+    expect(atl.calls.confluence[0].phrases[0]).toBe('The Lumora Pay API has a 99.95 uptime SLA');
+    const by = Object.fromEntries(r.results.map((x) => [x.key || x.id, x.matched]));
+    expect(by['4001']).toContain('The Lumora Pay API has a 99.95% uptime SLA');
+    expect(by['4001']).toContain('99.95% uptime');
+    expect(by['MKT-9']).toEqual(expect.arrayContaining(['100% uptime', '99.95% availability SLA']));
+  });
+
   it('marks results that are already recorded publications', async () => {
     const usages = [
       { key: 'USE-1', url: 'https://site.atlassian.net/wiki/spaces/MKT/pages/3002/Security', title: 'Security page' },
@@ -212,6 +226,32 @@ describe('recall task lists possible unrecorded copies', () => {
     expect(atl.created[0].description).not.toContain('Possible unrecorded copies');
   });
 
+  it('one search time budget per run: once it is spent, later claims skip the search and still get a recall task', async () => {
+    const c5 = await store.getClaim('CLM-5');
+    await store.saveClaim({ ...c5, status: 'approved', evidence: { ...c5.evidence, pageId: '1001', quote: 'Another sentence that is gone.' } });
+    const atl = fakeAtl();
+    atl.getPage = async () => ({ id: '1001', title: 'Facts', version: 9, body: '<p>Nothing here.</p>' });
+    atl.searchConfluenceText = (phrases) => { atl.calls.confluence.push({ phrases }); return new Promise(() => {}); };
+    atl.searchJiraText = () => new Promise(() => {});
+    const res = await createCascade({ store, atl, copySearchTimeoutMs: 30 }).onPageUpdated('1001');
+    expect(res.filter((r) => r.changed).map((r) => r.claimKey).sort()).toEqual(['CLM-1', 'CLM-5']);
+    expect(atl.created).toHaveLength(2);
+    expect(atl.calls.confluence).toHaveLength(1);
+    expect((await store.backend.get('meta', 'pagever:1001')).version).toBe(9);
+  });
+
+  it('page version is saved only after every claim was checked, so an interrupted run is retried', async () => {
+    const c5 = await store.getClaim('CLM-5');
+    await store.saveClaim({ ...c5, status: 'approved', evidence: { ...c5.evidence, pageId: '1001', quote: 'Another sentence that is gone.' } });
+    const atl = fakeAtl();
+    atl.getPage = async () => ({ id: '1001', title: 'Facts', version: 9, body: '<p>Nothing here.</p>' });
+    const setStatus = store.setStatus.bind(store);
+    let calls = 0;
+    store.setStatus = async (...args) => { calls += 1; if (calls === 2) throw new Error('invocation timed out'); return setStatus(...args); };
+    await expect(createCascade({ store, atl }).onPageUpdated('1001')).rejects.toThrow(/timed out/);
+    expect(await store.backend.get('meta', 'pagever:1001')).toBeFalsy();
+  });
+
   it('works unchanged when the platform has no search helpers', async () => {
     const atl = fakeAtl();
     delete atl.searchConfluenceText;
@@ -235,5 +275,27 @@ describe('blastRadius resolver', () => {
     expect(ok.results.length).toBeGreaterThan(0);
     const bad = await call('blastRadius', { claimKey: 'CLM-999' });
     expect(bad.error).toMatch(/Could not search for copies of CLM-999: No claim CLM-999/);
+  });
+
+  it('find copies from Confluence says to use Jira instead of marking every copy as not recorded', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // Give the fake Confluence a register page with content properties, so the snapshot can be published and read.
+    const props = new Map();
+    Object.assign(fakes.atl, {
+      async firstSpace() { return { id: '77', key: 'LUM' }; },
+      async findPageByTitle() { return '5000'; },
+      async getPageProperty(pageId, key) { return props.get(`${pageId}/${key}`) || null; },
+      async setPageProperty(pageId, key, value) { props.set(`${pageId}/${key}`, { key, value: JSON.parse(JSON.stringify(value)) }); },
+      async updatePage() { return null; },
+    });
+    const { uiResolver, findCopiesAction } = await import('../src/index.js');
+    const jira = { accountId: 'judge-account-0000000001', installContext: 'ari:cloud:jira::site/abc' };
+    const confluence = { accountId: 'judge-account-0000000001', installContext: 'ari:cloud:confluence::site/abc' };
+    await uiResolver.syncRegister({ payload: {}, context: jira });
+    const fromConfluence = await findCopiesAction({ claim_key: 'CLM-1' }, confluence);
+    expect(fromConfluence).toEqual({ error: 'Copy search runs from ProofLedger in Jira, where the register lives.' });
+    const fromJira = await findCopiesAction({ claim_key: 'CLM-1' }, jira);
+    expect(fromJira.places.length).toBeGreaterThan(0);
   });
 });

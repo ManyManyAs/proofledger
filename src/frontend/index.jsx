@@ -419,7 +419,7 @@ function App() {
           <TabPanel><Box xcss={tabBody}><OverviewTab call={call} claims={claims} onOpen={setOpen} refreshKey={tick} reload={reload} goTo={goTo} /></Box></TabPanel>
           <TabPanel><Box xcss={tabBody}><RegisterTab claims={claims} onOpen={setOpen} onPropose={(init) => setProposing(init || {})} /></Box></TabPanel>
           <TabPanel><Box xcss={tabBody}><CheckTab call={call} onOpen={setOpen} onPropose={(init) => setProposing(init || {})} /></Box></TabPanel>
-          <TabPanel><Box xcss={tabBody}><RecallTab call={call} onOpen={setOpen} refreshKey={tick} /></Box></TabPanel>
+          <TabPanel><Box xcss={tabBody}><RecallTab call={call} onOpen={setOpen} refreshKey={tick} reload={reload} /></Box></TabPanel>
           <TabPanel><Box xcss={tabBody}><ApprovalsTab claims={claims} onOpen={setOpen} /></Box></TabPanel>
           <TabPanel><Box xcss={tabBody}><AuditTab call={call} onOpen={setOpen} refreshKey={tick} /></Box></TabPanel>
           <TabPanel><Box xcss={tabBody}><SettingsTab call={call} reload={reload} onSettings={setSettings} /></Box></TabPanel>

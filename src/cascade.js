@@ -91,7 +91,11 @@ export function quoteStillPresent(quote, text) {
 }
 
 export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs = 8000 }) {
-  async function openRecall(claim, reason, actor) {
+  // One copy search time budget per cascade run, shared by every claim it recalls, so a page with
+  // many pinned claims cannot spend the whole invocation on searches.
+  const searchBudget = () => ({ until: Date.now() + copySearchTimeoutMs });
+
+  async function openRecall(claim, reason, actor, budget = searchBudget()) {
     const settings = await store.getSettings();
     const allUsages = await store.usages(claim.key);
     const usages = allUsages.filter((u) => !u.recalled);
@@ -100,7 +104,7 @@ export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs 
     const lines = usages.length
       ? usages.map((u) => `- ${u.title || u.url || 'untitled'} (${u.channel || 'any channel'}${u.url ? `, ${u.url}` : ''})`)
       : ['- No recorded publications. Check other channels manually.'];
-    const copies = await possibleCopies(claim, allUsages);
+    const copies = await possibleCopies(claim, allUsages, budget);
     // Best effort: a bad suggestion record never stops the recall.
     let closest = null;
     try { closest = suggestionLine(claim.evidence && claim.evidence.suggestion); } catch { closest = null; }
@@ -134,13 +138,18 @@ export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs 
   }
 
   // Search for copies nobody recorded. Best effort: a slow or failing search never stops the recall.
-  async function possibleCopies(claim, usages) {
+  async function possibleCopies(claim, usages, budget) {
     if (!atl || (!atl.searchConfluenceText && !atl.searchJiraText)) return [];
+    const left = budget ? budget.until - Date.now() : copySearchTimeoutMs;
+    if (left <= 0) {
+      log(`copy search skipped for ${claim.key}: the search time for this run is used up`);
+      return [];
+    }
     let timer;
     try {
       const radius = await Promise.race([
         findBlastRadius({ claim, usages, atl, limit: 10 }),
-        new Promise((resolve) => { timer = setTimeout(() => resolve(null), copySearchTimeoutMs); }),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), left); }),
       ]);
       return unrecordedCopyLines(radius, 10);
     } catch (e) {
@@ -151,11 +160,11 @@ export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs 
     }
   }
 
-  async function markStale(claim, reason, actor = 'cascade', evidenceExtra = null) {
+  async function markStale(claim, reason, actor = 'cascade', evidenceExtra = null, budget = searchBudget()) {
     if (claim.status === 'stale') return { claimKey: claim.key, changed: false };
     if (!['approved', 'draft'].includes(claim.status)) return { claimKey: claim.key, changed: false };
     const updated = await store.setStatus(claim.key, 'stale', reason, actor, evidenceExtra);
-    const recall = await openRecall(updated, reason, actor);
+    const recall = await openRecall(updated, reason, actor, budget);
     return { claimKey: claim.key, changed: true, reason, ...recall };
   }
 
@@ -179,36 +188,40 @@ export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs 
       const claims = await store.claimsByPage(pageId);
       if (!claims.length) return [];
       const page = await atl.getPage(pageId);
-      if (page && page.version) await store.backend.set('meta', `pagever:${pageId}`, { version: page.version });
       const text = page ? htmlToText(page.body) : '';
+      const budget = searchBudget();
       const out = [];
       for (const c of claims) {
         const quote = c.evidence && c.evidence.quote;
         if (!page) {
-          out.push(await markStale(c, `evidence page ${pageId} is no longer readable`));
+          out.push(await markStale(c, `evidence page ${pageId} is no longer readable`, 'cascade', null, budget));
         } else if (!quoteStillPresent(quote, text)) {
           const suggestion = closestOnPage(c, claims, text, page.version || version || null);
           out.push(await markStale(c, `the quoted sentence was removed from "${page.title}" (v${page.version || version || '?'})`,
-            'cascade', suggestion ? { suggestion } : null));
+            'cascade', suggestion ? { suggestion } : null, budget));
         } else {
           await store.logEvent(c.key, 'evidence:checked', { pageId, version: page.version || version || null, ok: true }, 'cascade');
           out.push({ claimKey: c.key, changed: false, ok: true });
         }
       }
+      // Only after every claim was checked: if the run is cut short, the sweep sees the page again.
+      if (page && page.version) await store.backend.set('meta', `pagever:${pageId}`, { version: page.version });
       return out;
     },
 
     async onPageRemoved(pageId) {
       const out = [];
-      for (const c of await store.claimsByPage(pageId)) out.push(await markStale(c, `evidence page ${pageId} was deleted or archived`));
+      const budget = searchBudget();
+      for (const c of await store.claimsByPage(pageId)) out.push(await markStale(c, `evidence page ${pageId} was deleted or archived`, 'cascade', null, budget));
       return out;
     },
 
     // Jira version (release) went back to unreleased, or was deleted / archived.
     async onVersionUnreleased(versionName, how = 'un-released') {
       const out = [];
+      const budget = searchBudget();
       for (const c of await store.claimsByJiraVersion(versionName)) {
-        out.push(await markStale(c, `Jira version "${versionName}" was ${how}`));
+        out.push(await markStale(c, `Jira version "${versionName}" was ${how}`, 'cascade', null, budget));
       }
       return out;
     },
@@ -258,11 +271,12 @@ export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs 
     // published gets a recall task, the same as when evidence changes.
     async expireSweep(now = new Date()) {
       const out = [];
+      const budget = searchBudget();
       for (const c of await store.listClaims({ status: 'approved' })) {
         if (c.expiresAt && new Date(c.expiresAt).getTime() <= now.getTime()) {
           const reason = `evidence expired on ${c.expiresAt.slice(0, 10)}`;
           const updated = await store.setStatus(c.key, 'expired', reason, 'scheduler');
-          await openRecall(updated || { ...c, status: 'expired' }, reason, 'scheduler');
+          await openRecall(updated || { ...c, status: 'expired' }, reason, 'scheduler', budget);
           out.push(c.key);
         }
       }

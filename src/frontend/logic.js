@@ -344,11 +344,17 @@ export function demoSetupMessage(r) {
 // resolver result. Returns null when there is nothing to show.
 export const REPIN_LABEL = 'Pin to the new sentence and send for approval';
 export const QUOTE_GONE = 'The quoted sentence is gone from the page.';
+export const QUOTE_BACK = 'The pinned quote is back on the page. Re-check the evidence and send the claim for approval again. There is nothing to re-pin.';
 export function showsEvidenceChange(claim) {
   return !!(claim && claim.status === 'stale' && claim.evidence && claim.evidence.pageId && claim.evidence.quote);
 }
 export function evidenceChangeView(diff) {
-  if (!diff || !diff.oldQuote || diff.quotePresent) return null;
+  if (!diff || !diff.oldQuote) return null;
+  if (diff.quotePresent) {
+    // A stale claim whose quote was put back: re-check and re-approve, nothing to re-pin.
+    if (diff.status === 'stale') return { kind: 'quote-back', oldQuote: diff.oldQuote, message: QUOTE_BACK, canRepin: false };
+    return null;
+  }
   if (diff.pageMissing) {
     return { kind: 'page-missing', oldQuote: diff.oldQuote, message: 'The evidence page is gone, or ProofLedger can no longer read it.', canRepin: false };
   }

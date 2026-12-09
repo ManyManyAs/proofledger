@@ -7,7 +7,7 @@ import { createService } from '../src/service.js';
 import { createCascade } from '../src/cascade.js';
 import { LUMORA_CLAIMS, DEMO_NOW } from '../src/demo/lumora.js';
 import { numbersIn, numberChange, closestSentence, evidenceSuggestion, suggestionLine, MIN_SUGGESTION_SCORE } from '../src/evidence-diff.js';
-import { evidenceChangeView, showsEvidenceChange, QUOTE_GONE, REPIN_LABEL, eventLabel } from '../src/frontend/logic.js';
+import { evidenceChangeView, showsEvidenceChange, QUOTE_GONE, QUOTE_BACK, REPIN_LABEL, eventLabel } from '../src/frontend/logic.js';
 
 const SOC = 'Lumora Pay received an unqualified SOC 2 Type II report covering Oct 2025 to Sep 2026.';
 const SOC_NEW = 'Lumora Pay received an unqualified SOC 2 Type II report covering Oct 2026 to Sep 2027.';
@@ -127,13 +127,43 @@ describe('cascade stores the suggestion', () => {
 });
 
 describe('evidenceDiff', () => {
-  it('returns the stored suggestion without reading the page', async () => {
+  it('falls back to the stored suggestion when the page cannot be read', async () => {
     setPage(`<p>${SOC_NEW}</p><p>${AES}</p>`, 8);
     await cascade.onPageUpdated('1001');
     atl.getPage = async () => { throw new Error('should not be called'); };
     const d = await svc.evidenceDiff('clm-1');
     expect(d).toMatchObject({ claimKey: 'CLM-1', oldQuote: SOC, numberChanged: true, numberFrom: '2025', numberTo: '2026', pageUrl: '/wiki/1001' });
     expect(d.suggestion.sentence).toBe(SOC_NEW);
+  });
+
+  it('page edited again after going stale: the stored suggestion is replaced by the current sentence', async () => {
+    setPage(`<p>${SOC_NEW}</p><p>${AES}</p>`, 8);
+    await cascade.onPageUpdated('1001');
+    const SOC_NEWER = 'Lumora Pay received an unqualified SOC 2 Type II report covering Oct 2027 to Sep 2028.';
+    setPage(`<p>${SOC_NEWER}</p><p>${AES}</p>`, 9);
+    const d = await svc.evidenceDiff('CLM-1');
+    expect(d.suggestion).toMatchObject({ sentence: SOC_NEWER, version: 9 });
+    expect(d.quotePresent).toBe(false);
+    const c = await svc.repinEvidence('CLM-1', { sentence: d.suggestion.sentence, actor: 'alice' });
+    expect(c.evidence.quote).toBe(SOC_NEWER);
+  });
+
+  it('keeps the stored suggestion while its sentence is still on the page', async () => {
+    setPage(`<p>${SOC_NEW}</p><p>${AES}</p>`, 8);
+    await cascade.onPageUpdated('1001');
+    setPage(`<p>${SOC_NEW}</p><p>${AES}</p><p>A new paragraph.</p>`, 9);
+    const d = await svc.evidenceDiff('CLM-1');
+    expect(d.suggestion).toMatchObject({ sentence: SOC_NEW, version: 8 });
+  });
+
+  it('original quote restored after going stale: quote is back, nothing to re-pin', async () => {
+    setPage(`<p>${SOC_NEW}</p><p>${AES}</p>`, 8);
+    await cascade.onPageUpdated('1001');
+    setPage(`<p>${SOC}</p><p>${AES}</p>`, 9);
+    const d = await svc.evidenceDiff('CLM-1');
+    expect(d).toMatchObject({ status: 'stale', quotePresent: true, suggestion: null });
+    expect(evidenceChangeView(d)).toMatchObject({ kind: 'quote-back', message: QUOTE_BACK, canRepin: false });
+    expect(QUOTE_BACK).not.toMatch(DASHES);
   });
 
   it('works it out on demand when nothing is stored', async () => {
@@ -230,6 +260,14 @@ describe('evidence box wording', () => {
     expect(showsEvidenceChange({ status: 'stale', evidence: { pageId: '1', quote: 'q' } })).toBe(true);
     expect(showsEvidenceChange({ status: 'stale', evidence: { jiraVersion: '1.0' } })).toBe(false);
     expect(showsEvidenceChange({ status: 'approved', evidence: { pageId: '1', quote: 'q' } })).toBe(false);
+  });
+
+  it('re-pinning from the recall tab reloads the whole app, not just the tab', () => {
+    const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
+    expect(read('../src/frontend/index.jsx')).toMatch(/<RecallTab [^>]*reload=\{reload\}/);
+    const recall = read('../src/frontend/recall.jsx');
+    expect(recall).toMatch(/export function RecallTab\(\{[^}]* reload/);
+    expect(recall).toMatch(/onRepinned=\{\(\) => \{[^}]*reload\(\)/);
   });
 
   it('UI text has no em or en dashes', () => {
