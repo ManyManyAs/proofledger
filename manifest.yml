@@ -285,7 +285,7 @@ modules:
       dynamicProperties:
         function: byline-props-fn
 
-  confluence:macro:
+  macro:
     - key: proofledger-claim-macro
       title: ProofLedger claim
       description: Insert an approved claim that stays in sync with the register
