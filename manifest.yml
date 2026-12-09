@@ -9,6 +9,7 @@ modules:
         - get-claim
         - list-claims
         - list-stale-claims
+        - find-unrecorded-copies
         - propose-claim
         - record-publication
         - get-claims-kit
@@ -41,7 +42,9 @@ modules:
            numbers or certifications that are not in the register. If something important is not registered,
            say so and suggest they propose it in ProofLedger.
         5. Use lookup-claim or get-claim to answer "can we say X?" questions, and list-stale-claims for
-           "what can't we say right now?" or "what did we publish that is now stale?".
+           "what can't we say right now?" or "what did we publish that is now stale?". For a stale claim,
+           call find-unrecorded-copies to list the Confluence pages and Jira issues that still use its wording,
+           including copy nobody recorded.
         6. If the user wants a claim that is not registered, offer to call propose-claim with the wording and
            an evidence link. It is saved as a draft. Tell the user to open it in ProofLedger, send it for
            approval, and that a different person must approve it before anyone can use it.
@@ -63,6 +66,7 @@ modules:
         - get-claim
         - list-claims
         - list-stale-claims
+        - find-unrecorded-copies
         - propose-claim
         - record-publication
 
@@ -169,6 +173,19 @@ modules:
           type: string
           required: false
           description: Optional, ignored. Use "all".
+    - key: find-unrecorded-copies
+      name: Find copies of a claim
+      function: find-copies-fn
+      actionVerb: GET
+      description: Search Confluence pages and Jira issues for a claim's approved wording and prohibited
+        variants. Returns every place found and whether it is recorded as a publication. Use it for stale
+        claims to find copy that still needs fixing.
+      inputs:
+        claim_key:
+          title: Claim key
+          type: string
+          required: true
+          description: For example CLM-1.
     - key: propose-claim
       name: Propose a new claim
       function: propose-claim-fn
@@ -327,6 +344,8 @@ modules:
       handler: index.listClaimsAction
     - key: list-stale-fn
       handler: index.listStaleAction
+    - key: find-copies-fn
+      handler: index.findCopiesAction
     - key: propose-claim-fn
       handler: index.proposeClaimAction
     - key: record-publication-fn

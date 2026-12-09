@@ -61,7 +61,7 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 | **Confluence byline** | Every page shows its claims status, or "Evidence for N claims" on evidence pages. |
 | **ProofLedger claim macro** | Embeds an approved claim in a Confluence page. It turns red when the claim goes stale or expires. |
 | **Rovo agent** | *Claims Counsel* writes from the claims kit, checks copy in Jira and Confluence chats, explains each finding, proposes compliant wording and records publications. |
-| **MCP server** | 9 tools exposed through Forge `rovo:mcp`, usable from any MCP client via `https://mcp.atlassian.com/forge/<appId>` with OAuth 2.1. |
+| **MCP server** | 10 tools exposed through Forge `rovo:mcp`, usable from any MCP client via `https://mcp.atlassian.com/forge/<appId>` with OAuth 2.1. |
 
 ## MCP tools
 
@@ -73,6 +73,7 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 | `get-claim` | Full record of a claim: wording, prohibited variants, evidence, channels, expiry, history. |
 | `list-claims` | Register filtered by status or category. |
 | `list-stale-claims` | What cannot be said right now, why, and the open recall tasks. |
+| `find-unrecorded-copies` | Every Confluence page and Jira issue that still uses a claim's wording or its prohibited variants, and whether each is recorded as a publication. |
 | `propose-claim` | Propose a new claim as a draft. Nobody can use it until an approver approves it. |
 | `record-publication` | Record where approved copy was published, so a later recall can find it. Refuses BLOCKED copy. |
 | `get-claims-kit` | Writing brief for a channel and topic: approved, in-date claims with words that must be included and phrases to avoid. Write from it, then check. |
@@ -85,6 +86,7 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 | `read:jira-work` | Read issues for the workflow gate, and projects and versions for recall tasks and release evidence. |
 | `write:jira-work` | Create recall and renewal tasks. |
 | `read:page:confluence` | Read evidence pages to check that pinned quotes are still there. |
+| `search:confluence` | Search Confluence for pages that still use a stale claim's wording (copy search). Read only. |
 | `read:confluence-content.summary` | Read page summaries (title, version) when finding the demo evidence page and the register mirror. |
 | `read:space:confluence` | Find a space to create the demo evidence page and the register mirror in. |
 | `write:page:confluence` | Write the register mirror, the demo evidence page and audit exports. |

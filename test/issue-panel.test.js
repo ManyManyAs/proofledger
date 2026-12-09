@@ -165,6 +165,14 @@ describe('task labels alone', () => {
   });
 });
 
+describe('find-unrecorded-copies action', () => {
+  it('returns a readable error instead of throwing when search is not available', async () => {
+    const { findCopiesAction } = await import('../src/index.js');
+    const r = await findCopiesAction({ claim_key: 'clm-1' }, {});
+    expect(typeof r.error).toBe('string');
+  });
+});
+
 describe('summary with a flagged claim', () => {
   it('is pointed out, since the fixed copy covers the description', async () => {
     const svc = { check: async () => ({ status: 'BLOCKED', summary: 'BLOCKED', findings: [{ verdict: 'PROHIBITED', claimKey: 'CLM-19', text: 'The best payments platform' }] }) };
