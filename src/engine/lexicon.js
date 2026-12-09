@@ -11,14 +11,14 @@ const L = (category, pattern, entity = null, note = null) => ({
 
 export const RISK_LEXICON = [
   // Certifications, attestations, regulatory standards
-  L('certification', String.raw`\bSOC\s?(?:2|II)\b(?:\s+Type\s+(?:II|2|I|1))?`, 'soc2'),
-  L('certification', String.raw`\bSOC\s?1\b`, 'soc1'),
-  L('certification', String.raw`\bISO[\s/-]?27001\b`, 'iso27001'),
-  L('certification', String.raw`\bISO[\s/-]?27017\b`, 'iso27017'),
-  L('certification', String.raw`\bISO[\s/-]?27018\b`, 'iso27018'),
-  L('certification', String.raw`\bISO[\s/-]?27701\b`, 'iso27701'),
-  L('certification', String.raw`\bISO[\s/-]?9001\b`, 'iso9001'),
-  L('certification', String.raw`\bISO[\s/-]?42001\b`, 'iso42001'),
+  L('certification', String.raw`\bSOC[\s-]?(?:2|II)\b(?:\s+Type\s+(?:II|2|I|1))?`, 'soc2'),
+  L('certification', String.raw`\bSOC[\s-]?1\b`, 'soc1'),
+  L('certification', String.raw`\bISO(?:[\s/-]?IEC)?[\s/-]?27001\b`, 'iso27001'),
+  L('certification', String.raw`\bISO(?:[\s/-]?IEC)?[\s/-]?27017\b`, 'iso27017'),
+  L('certification', String.raw`\bISO(?:[\s/-]?IEC)?[\s/-]?27018\b`, 'iso27018'),
+  L('certification', String.raw`\bISO(?:[\s/-]?IEC)?[\s/-]?27701\b`, 'iso27701'),
+  L('certification', String.raw`\bISO(?:[\s/-]?IEC)?[\s/-]?9001\b`, 'iso9001'),
+  L('certification', String.raw`\bISO(?:[\s/-]?IEC)?[\s/-]?42001\b`, 'iso42001'),
   L('certification', String.raw`\bHIPAA\b`, 'hipaa'),
   L('certification', String.raw`\bHITRUST\b`, 'hitrust'),
   L('certification', String.raw`\bPCI(?:[\s-]?DSS)?\b`, 'pcidss'),

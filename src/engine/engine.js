@@ -6,11 +6,11 @@
 //   key: 'CLM-7', canonical: 'Lumora Pay is SOC 2 Type II audited',
 //   aliases: [...], prohibitedVariants: [{ text: 'SOC 2 certified', replacement: '...' }],
 //   channels: ['web','sales','social','pr'] | [] (= any), status: 'approved'|'stale'|'expired'|'retired'|'draft',
-//   expiresAt: ISO | null, numbers: [{ value, unit, qualifier: 'up_to'|'at_least'|'approx'|'exact', tolerance }],
+//   expiresAt: ISO | null, numbers: [{ value, unit, qualifier: 'up_to'|'at_least'|'approx'|'exact', tolerance, direction?: 'lower_is_better' }],
 //   evidence: { url, label, pageId, version, quote, staleReason }, approver, owner, category
 // }
 
-import { normalize, tokens, containment, trigramSimilarity, containsNormalized, splitSentences, extractNumbers, unitsCompatible } from './normalize.js';
+import { normalize, tokens, containment, trigramSimilarity, containsNormalized, splitSentences, extractNumbers, unitsCompatible, baseValue, lowerIsBetter, unitDim } from './normalize.js';
 import { findRiskTerms, entitiesIn } from './lexicon.js';
 
 export const VERDICTS = {
@@ -53,13 +53,35 @@ function claimEntities(claim) {
   return claim._entities;
 }
 
+// Company and product names appear in most claims and most copy, so they say nothing about which
+// claim a sentence makes. They are removed before scoring ("Lumora Pay is SOX certified" must not
+// ride on "Lumora Pay is ISO 27001 certified").
+export const DEFAULT_BRAND_TERMS = ['Lumora Pay', 'Lumora'];
+const brandReCache = new Map();
+function brandRe(terms) {
+  const list = (terms || []).map((t) => String(t || '').trim()).filter(Boolean).sort((a, b) => b.length - a.length);
+  const k = list.join('|');
+  if (!brandReCache.has(k)) {
+    const esc = list.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'));
+    brandReCache.set(k, esc.length ? new RegExp(`\\b(?:${esc.join('|')})(?:'s)?\\b`, 'gi') : null);
+  }
+  return brandReCache.get(k);
+}
+function stripBrand(text, terms) {
+  const re = brandRe(terms);
+  return re ? String(text || '').replace(re, ' ') : String(text || '');
+}
+
 // Score how well a sentence (or extracted claim) matches a registered claim.
-export function scoreMatch(text, claim) {
+export function scoreMatch(text, claim, opts = {}) {
+  const terms = opts.brandTerms || DEFAULT_BRAND_TERMS;
+  const t0 = stripBrand(text, terms);
   let best = 0;
-  for (const p of claimPhrases(claim)) {
-    const c = containment(p, text);
-    const cm = numberAgnosticContainment(p, text);
-    const t = trigramSimilarity(p, text);
+  for (const p0 of claimPhrases(claim)) {
+    const p = stripBrand(p0, terms);
+    const c = containment(p, t0);
+    const cm = numberAgnosticContainment(p, t0);
+    const t = trigramSimilarity(p, t0);
     best = Math.max(best, c, cm, t * 1.4 > 1 ? 1 : t * 1.4);
   }
   // Entity agreement: if the claim is about SOC 2 and the text about ISO 27001, it is not a match.
@@ -111,44 +133,89 @@ function numberAgnosticContainment(phrase, text) {
   return containment(p, t);
 }
 
-// Compare numbers in the copy with numbers the claim allows.
-function checkNumbers(text, claim) {
-  const allowed = claim.numbers && claim.numbers.length ? claim.numbers
-    : extractNumbers(claim.canonical).map((n) => ({ ...n, tolerance: 0 }));
+// Compare numbers in the copy with numbers the claim allows. A number that cannot be compared
+// with the claim never passes silently: it goes to a person (NEEDS_REVIEW).
+// A claim number without a unit takes the unit its own wording uses for the same value, so the
+// 4,000 in "more than 4,000 businesses" counts businesses and is not compared with "32 countries".
+function claimNumbers(claim) {
+  if (claim._numbers) return claim._numbers;
+  const fromText = claimPhrases(claim).flatMap((p) => extractNumbers(p, { keepSmall: true }));
+  const list = claim.numbers && claim.numbers.length
+    ? claim.numbers.map((n) => {
+      if (n.unit) return n;
+      const named = fromText.find((t) => t.unit && t.value === n.value);
+      return named ? { ...n, unit: named.unit } : n;
+    })
+    : extractNumbers(claim.canonical, { keepSmall: true }).map((n) => ({ ...n, tolerance: 0 }));
+  Object.defineProperty(claim, '_numbers', { value: list, enumerable: false, configurable: true });
+  return list;
+}
+
+// A figure the matched claim cannot judge may still be approved by another claim in the register
+// ("4,000 businesses ... in 32 countries" uses two approved figures). Units must match exactly.
+function approvedElsewhere(f, claim, ctx) {
+  if (!f.unit || !ctx || !ctx.register) return false;
+  return ctx.register.some((c) => c !== claim && c.status === 'approved' && !isExpired(c, ctx.now)
+    && claimNumbers(c).some((a) => unitDim(a.unit) === unitDim(f.unit) && Math.abs(baseValue(a) - baseValue(f)) <= 1e-9 * Math.max(1, Math.abs(baseValue(a)))
+      && (a.qualifier === f.qualifier || (f.qualifier === 'exact' && a.qualifier !== 'at_least'))));
+}
+
+function checkNumbers(text, claim, ctx) {
+  const allowed = claimNumbers(claim);
   if (!allowed.length) return null;
-  const found = extractNumbers(text);
+  const found = extractNumbers(text, { keepSmall: true });
   if (!found.length) return null;
-  for (const f of found) {
+  let qualifier = null;
+  let review = null;
+  const ratingScale = (allowed.find((a) => a.unit === 'rating') || {}).scale;
+  for (const f0 of found) {
+    // A bare "4.9" next to a rating claim is a rating on the claim's scale.
+    const asRating = !f0.unit && allowed.some((a) => a.unit === 'rating') && f0.value <= (ratingScale || 5);
+    const f = asRating ? { ...f0, unit: 'rating', scale: ratingScale || 5 } : f0;
     const candidates = allowed.filter((a) => sameUnit(a.unit, f.unit));
     if (!candidates.length) {
       // A number with a unit the claim doesn't know, e.g. "3x" where claim says "40%".
       if (f.unit && allowed.some((a) => ['%', 'x'].includes(a.unit)) && ['%', 'x'].includes(f.unit)) {
         return { verdict: 'NUMBER_MISMATCH', found: f, allowed: allowed[0] };
       }
+      if (!review && !approvedElsewhere(f, claim, ctx)) review = { verdict: 'NEEDS_REVIEW', found: f, allowed: allowed[0] };
       continue;
     }
-    const a = candidates.reduce((x, y) => (Math.abs(y.value - f.value) < Math.abs(x.value - f.value) ? y : x));
-    const tol = a.tolerance ?? 0;
-    const tooHigh = f.value > a.value + tol;
-    const tooLow = f.value < a.value - tol;
+    const fv = baseValue(f);
+    const a = candidates.reduce((x, y) => (Math.abs(baseValue(y) - fv) < Math.abs(baseValue(x) - fv) ? y : x));
+    const av = baseValue(a);
+    const tol = (a.tolerance ?? 0) * (a.value ? av / a.value : 1);
+    const eps = Math.max(1e-9, Math.abs(av) * 1e-9);
+    const tooHigh = fv > av + tol + eps;
+    const tooLow = fv < av - tol - eps;
+    const mismatch = { verdict: 'NUMBER_MISMATCH', found: f, allowed: a };
+    // For durations a smaller ceiling is the stronger claim: "under 50 ms" is not "under 200 ms".
+    if (lowerIsBetter(a)) {
+      if (tooHigh || tooLow) return mismatch;
+      if (a.qualifier === 'up_to' && f.qualifier !== 'up_to' && !qualifier) qualifier = { verdict: 'NEEDS_QUALIFIER', found: f, allowed: a };
+      continue;
+    }
     // "up to 40%" allows smaller numbers; "at least 99.9%" allows larger.
     // Understating a floor is fine: "more than 3,000" when the evidence says 4,000+.
-    if (a.qualifier === 'at_least' && f.qualifier === 'at_least' && !tooHigh) continue;
-    if (a.qualifier === 'at_least' && f.qualifier === 'at_least' && tooHigh) {
-      return { verdict: 'NUMBER_MISMATCH', found: f, allowed: a };
+    if (a.qualifier === 'at_least' && f.qualifier === 'at_least') {
+      if (tooHigh) return mismatch;
+      continue;
+    }
+    // "32+" or "more than 32" overstates an exact figure; "over 30" understates it and is fine.
+    if (!['up_to', 'at_least'].includes(a.qualifier) && f.qualifier === 'at_least') {
+      if (tooLow) continue;
+      return mismatch;
     }
     if ((a.qualifier === 'up_to' && tooHigh) || (a.qualifier === 'at_least' && tooLow)
       || (!['up_to', 'at_least'].includes(a.qualifier) && (tooHigh || tooLow))) {
-      return { verdict: 'NUMBER_MISMATCH', found: f, allowed: a };
+      return mismatch;
     }
-    if (a.qualifier === 'up_to' && f.qualifier !== 'up_to' && f.value === a.value) {
-      return { verdict: 'NEEDS_QUALIFIER', found: f, allowed: a };
+    if (a.qualifier === 'up_to' && f.qualifier !== 'up_to' && !tooLow && !qualifier) {
+      qualifier = { verdict: 'NEEDS_QUALIFIER', found: f, allowed: a };
     }
-    if (a.qualifier === 'at_least' && f.qualifier === 'exact' && f.value > a.value) {
-      return { verdict: 'NUMBER_MISMATCH', found: f, allowed: a };
-    }
+    if (a.qualifier === 'at_least' && f.qualifier === 'exact' && tooHigh) return mismatch;
   }
-  return null;
+  return qualifier || review;
 }
 
 function requiredQualifierMissing(text, claim) {
@@ -194,11 +261,17 @@ function judgeAgainstClaim(seg, claim, ctx) {
       suggestedText: null,
     });
   }
-  const num = checkNumbers(seg.text, claim);
+  const num = checkNumbers(seg.text, claim, ctx);
   if (num && num.verdict === 'NUMBER_MISMATCH') {
     return buildFinding({ ...seg, verdict: 'NUMBER_MISMATCH' }, claim, {
       why: `The copy says "${num.found.raw}" but ${claim.key} supports ${describeNumber(num.allowed)}.`,
       suggestedText: claim.canonical,
+    });
+  }
+  if (num && num.verdict === 'NEEDS_REVIEW') {
+    return buildFinding({ ...seg, verdict: 'NEEDS_REVIEW' }, claim, {
+      why: `The copy says "${num.found.raw}", which ${claim.key} cannot confirm: it supports ${describeNumber(num.allowed)}. A person should check the figure.`,
+      suggestedText: null,
     });
   }
   if ((num && num.verdict === 'NEEDS_QUALIFIER') || requiredQualifierMissing(seg.text, claim)) {
@@ -220,42 +293,136 @@ function judgeAgainstClaim(seg, claim, ctx) {
 function describeNumber(n) {
   if (!n) return 'a different figure';
   const q = n.qualifier === 'up_to' ? 'up to ' : n.qualifier === 'at_least' ? 'at least ' : n.qualifier === 'approx' ? 'about ' : '';
+  if (n.unit === 'usd') return `${q}$${compact(n.value)}`;
+  if (n.unit === 'rating') return `${q}${n.value} out of ${n.scale || 5}`;
   const unit = n.unit === '%' ? '%' : n.unit === 'x' ? 'x' : n.unit ? ` ${n.unit}` : '';
   return `${q}${n.value}${unit}`;
 }
 
+function compact(v) {
+  if (v >= 1e9) return `${+(v / 1e9).toFixed(2)} billion`;
+  if (v >= 1e6) return `${+(v / 1e6).toFixed(2)} million`;
+  return String(v);
+}
+
+const CLAIM_WORDS = new Set(['certified', 'compliant', 'audited']);
+const NEGATORS = new Set(['not', 'never', 'no', 'without', 'cannot', 'isnt', 'arent', 'dont', 'doesnt', 'wasnt', 'havent', 'hasnt', 'wont']);
+
+function rawTokens(text) {
+  return normalize(String(text || '').replace(/n['\u2019]t\b/gi, 'nt')).split(' ').filter(Boolean);
+}
+
+// Words that end a gap: another claim word or another standard belongs to a different claim
+// ("SOC 2 Type II audited, HIPAA compliant" is not "SOC 2 compliant").
+function isBarrier(w) {
+  return CLAIM_WORDS.has(w) || /^(?:soc\d|iso\d+|hipaa|hitrust|pcidss|fedramp|gdpr|ccpa|dora|nis2)$/.test(w);
+}
+
+// Where the variant's words occur in order in the sentence, with at most `gap` other words between
+// each pair ("SOC 2 Type II certified" contains "SOC 2 certified"). Two-word variants such as
+// "SOC 2 certified" also match reversed ("certified for SOC 2"). Returns the first index or -1.
+function variantIndex(sentTokens, varTokens, gap = 3) {
+  if (!varTokens.length) return -1;
+  const seq = (vt, maxGap, noJoin) => {
+    for (let i = 0; i < sentTokens.length; i++) {
+      if (sentTokens[i] !== vt[0]) continue;
+      let pos = i;
+      let ok = true;
+      for (let k = 1; k < vt.length && ok; k++) {
+        let found = -1;
+        for (let j = pos + 1; j <= Math.min(sentTokens.length - 1, pos + 1 + maxGap); j++) {
+          if (sentTokens[j] === vt[k]) { found = j; break; }
+          if (isBarrier(sentTokens[j]) || (noJoin && ['and', 'or', 'but'].includes(sentTokens[j]))) break;
+        }
+        if (found < 0) ok = false; else pos = found;
+      }
+      if (ok) return i;
+    }
+    return -1;
+  };
+  const fwd = seq(varTokens, gap, false);
+  if (fwd >= 0) return fwd;
+  if (varTokens.length === 2 && CLAIM_WORDS.has(varTokens[1])) return seq([varTokens[1], varTokens[0]], 2, true);
+  return -1;
+}
+
+// All prohibited variants in a segment. A variant right after a negation ("we are not SOC 2
+// certified") is flagged as negated: the copy denies the wording rather than claiming it.
 function findProhibited(seg, claims) {
+  const st = rawTokens(seg.text);
+  const hits = [];
   for (const claim of claims) {
     for (const pv of claim.prohibitedVariants || []) {
       const text = typeof pv === 'string' ? pv : pv.text;
-      if (text && containsNormalized(seg.text, text)) {
-        return { claim, variant: typeof pv === 'string' ? { text: pv } : pv };
-      }
+      if (!text) continue;
+      const vt = rawTokens(text);
+      const idx = containsNormalized(seg.text, text) ? st.indexOf(vt[0]) : variantIndex(st, vt);
+      if (idx < 0) continue;
+      const negated = !vt.some((w) => NEGATORS.has(w)) && st.slice(Math.max(0, idx - 4), idx).some((w) => NEGATORS.has(w));
+      hits.push({ claim, variant: typeof pv === 'string' ? { text: pv } : pv, negated });
     }
   }
+  return hits;
+}
+
+// Negation and modality. "We sell customer data" shares every word with "We never sell customer
+// data"; "our SOC 2 audit is in progress" shares the words of an approved SOC 2 claim. Neither is
+// what was approved.
+const MODALITY_RE = /\b(?:yet|soon|coming|upcoming|pending|in progress|underway|working (?:towards?|on)|plan(?:s|ned|ning)? to|aim(?:s|ing)? to|intend(?:s|ing)? to|expect(?:s|ed|ing)? to|on track|roadmap|preparing for|pursuing|in the process of|applied for|applying for|will (?:soon )?(?:be(?:come)?|have|get|achieve|obtain|receive|complete|launch|support|offer))\b/i;
+function negated(text) {
+  return rawTokens(text).some((w) => NEGATORS.has(w) || w === 'zero' || w === 'none');
+}
+function polarityIssue(text, claim) {
+  const canon = claim.canonical || '';
+  if (negated(text) !== negated(canon)) return 'the sentence and the approved wording disagree on negation (not, never, no)';
+  if (MODALITY_RE.test(text) && !MODALITY_RE.test(canon)) return 'the sentence talks about something planned or in progress, the approved wording states a fact';
   return null;
 }
 
-function bestClaim(text, claims) {
+// Certification and standard names. A sentence that matches the words of an ISO 27001 claim but
+// never names ISO 27001 is not that claim.
+const CERT_ENTITIES = new Set(['soc2', 'soc1', 'iso27001', 'iso27017', 'iso27018', 'iso27701', 'iso9001', 'iso42001', 'hipaa', 'hitrust', 'pcidss', 'fedramp', 'gdpr', 'ccpa', 'dora', 'nis2', 'csastar', 'cyberessentials', 'accessibility']);
+function missingCertEntity(text, claim) {
+  const ce = [...claimEntities(claim)].filter((e) => CERT_ENTITIES.has(e));
+  if (!ce.length) return null;
+  const te = entitiesIn(text);
+  return ce.some((e) => te.has(e)) ? null : ce;
+}
+
+// What a sentence says that its matched claims do not explain: standard or topic names (from the
+// risk lexicon) and figures with a unit.
+function unexplained(text, claims, ctx) {
+  const known = new Set();
+  for (const c of claims) for (const e of claimEntities(c)) known.add(e);
+  const ents = [];
+  for (const h of findRiskTerms(text)) if (h.entity && !known.has(h.entity) && !ents.includes(h.match)) ents.push(h.match);
+  const allowed = claims.flatMap((c) => claimNumbers(c));
+  const nums = extractNumbers(text).filter((n) => n.unit && !allowed.some((a) => unitsCompatible(a.unit, n.unit))
+    && !approvedElsewhere(n, null, ctx));
+  return { entities: ents, numbers: nums, any: ents.length > 0 || nums.length > 0 };
+}
+
+function bestClaim(text, claims, opts) {
   let best = null;
   let bestScore = 0;
   for (const c of claims) {
-    const s = scoreMatch(text, c);
+    const s = scoreMatch(text, c, opts);
     if (s > bestScore) { best = c; bestScore = s; }
   }
   return bestScore >= MATCH_THRESHOLD ? { claim: best, score: bestScore } : null;
 }
 
 // The closest usable claim below the match threshold, if it is close enough to need a human look.
-function nearMiss(text, claims) {
+// Brand words count here: they cannot make a match, but they can make a sentence worth a look.
+function nearMiss(text, claims, opts) {
   let best = null;
   let bestScore = 0;
   for (const c of claims) {
     if (!['approved', 'stale', 'expired'].includes(c.status)) continue;
-    const s = scoreMatch(text, c);
+    const s = Math.max(scoreMatch(text, c, opts), scoreMatch(text, c, { brandTerms: [] }));
     if (s > bestScore) { best = c; bestScore = s; }
   }
-  return bestScore >= REVIEW_THRESHOLD && bestScore < MATCH_THRESHOLD ? { claim: best, score: bestScore } : null;
+  return bestScore >= REVIEW_THRESHOLD ? { claim: best, score: Math.min(bestScore, MATCH_THRESHOLD - 0.01) } : null;
 }
 
 function locate(text, needle) {
@@ -275,8 +442,9 @@ function locate(text, needle) {
 export function checkCopy(text, claims, opts = {}) {
   const src = String(text || '');
   const now = opts.now ? new Date(opts.now) : new Date();
-  const ctx = { channel: opts.channel || null, now };
   const register = (claims || []).filter(Boolean);
+  const ctx = { channel: opts.channel || null, now, register };
+  const scoreOpts = { brandTerms: opts.brandTerms || DEFAULT_BRAND_TERMS };
   const findings = [];
 
   // Segments = sentences that contain a risk term, a number with unit, or match a claim,
@@ -304,24 +472,49 @@ export function checkCopy(text, claims, opts = {}) {
 
   const judge = (seg) => {
     const base = { text: seg.text, start: seg.start, end: seg.end };
-    const prohibited = findProhibited(seg, register);
-    if (prohibited) {
+    const hits = findProhibited(seg, register);
+    const live = hits.filter((h) => !h.negated);
+    if (live.length) {
+      const prohibited = live[0];
       return buildFinding({ ...base, verdict: 'PROHIBITED' }, prohibited.claim, {
         why: `"${prohibited.variant.text}" is a prohibited wording${prohibited.variant.reason ? `: ${prohibited.variant.reason}` : ''}.`,
         suggestedText: prohibited.variant.replacement || prohibited.claim.canonical,
         matched: prohibited.variant.text,
+        prohibitedMatches: live.map((h) => ({ claimKey: h.claim.key, text: h.variant.text })),
         confidence: 'high',
       });
     }
-    const match = bestClaim(seg.text, register);
+    if (hits.length) {
+      const h = hits[0];
+      return buildFinding({ ...base, verdict: 'NEEDS_REVIEW' }, h.claim, {
+        why: `Negated mention of the prohibited wording "${h.variant.text}". Check that the sentence really denies it, or use: ${h.variant.replacement || h.claim.canonical}.`,
+        suggestedText: null,
+        matched: h.variant.text,
+        confidence: 'low',
+      });
+    }
+    const match = bestClaim(seg.text, register, scoreOpts);
     if (match) {
-      const f = judgeAgainstClaim(base, match.claim, ctx);
+      let f = judgeAgainstClaim(base, match.claim, ctx);
+      if (f.verdict === 'APPROVED') {
+        const missing = missingCertEntity(seg.text, match.claim);
+        const pol = polarityIssue(seg.text, match.claim);
+        if (missing || pol) {
+          f = buildFinding({ ...base, verdict: 'NEEDS_REVIEW' }, match.claim, {
+            why: missing
+              ? `The words are close to ${match.claim.key} ("${match.claim.canonical}") but the sentence does not name the standard it covers. A person should decide.`
+              : `The words match ${match.claim.key} ("${match.claim.canonical}") but ${pol}. A person should decide.`,
+            suggestedText: null,
+          });
+          return { ...f, score: round(match.score), confidence: 'low' };
+        }
+      }
       return { ...f, score: round(match.score), confidence: confidenceOf(f.verdict, match.score) };
     }
     if (seg.risks.length || seg.hasNumber || seg.extracted) {
       // Something claim-like that the register does not cover.
       if (!seg.risks.length && !seg.extracted && !looksLikeClaim(seg.text)) return null;
-      const close = nearMiss(seg.text, register);
+      const close = nearMiss(seg.text, register, scoreOpts);
       if (close) {
         return buildFinding({ ...base, verdict: 'NEEDS_REVIEW' }, close.claim, {
           why: `Close to ${close.claim.key} ("${close.claim.canonical}") but not a confident match (${Math.round(close.score * 100)}%). A person should decide whether ${close.claim.key} covers this sentence.`,
@@ -331,9 +524,9 @@ export function checkCopy(text, claims, opts = {}) {
           confidence: 'low',
         });
       }
-      const near = nearestClaims(seg.text, register, 2);
+      const near = nearestClaims(seg.text, register, 2, scoreOpts);
       // Offer a replacement only when it is about the same thing; a far-off claim is noise.
-      const closeEnough = near.length && scoreMatch(seg.text, near[0]) >= REVIEW_THRESHOLD;
+      const closeEnough = near.length && scoreMatch(seg.text, near[0], scoreOpts) >= REVIEW_THRESHOLD;
       return buildFinding({ ...base, verdict: 'UNREGISTERED' }, null, {
         why: seg.risks.length
           ? `Contains ${seg.risks.map((r) => `"${r.match}"`).slice(0, 3).join(', ')} (${unique(seg.risks.map((r) => r.category)).join(', ')}) with no approved claim behind it.`
@@ -367,10 +560,67 @@ export function checkCopy(text, claims, opts = {}) {
         }
       }
     }
+    // An approved match can carry a second, unapproved claim along with it ("SOC 2 Type II report
+    // and HIPAA compliant"). If the sentence names things the matched claim does not explain,
+    // judge its parts and keep the worst news.
+    if (whole && ['APPROVED', 'NEEDS_REVIEW'].includes(whole.verdict) && whole.claimKey) {
+      const matched = register.find((c) => c.key === whole.claimKey);
+      if (matched && unexplained(seg.text, [matched], ctx).any) {
+        findings.push(...residualFindings(seg, whole, judge, register, opts, ctx));
+        continue;
+      }
+    }
     if (whole) findings.push(whole);
   }
 
   return summarize(findings, register);
+}
+
+function residualFindings(seg, whole, judge, register, opts, ctx) {
+  const parts = splitLoose(seg).map((c) => ({
+    ...c, risks: findRiskTerms(c.text, opts.extraTerms || []),
+    hasNumber: extractNumbers(c.text).some((n) => n.unit), source: 'clause', extracted: true,
+  }));
+  const partFindings = parts.length > 1 ? parts.map(judge).filter(Boolean) : [];
+  const bad = partFindings.filter((f) => f.verdict !== 'APPROVED');
+  if (whole.verdict !== 'APPROVED') {
+    return bad.some((f) => f.severity > whole.severity) ? partFindings : [whole];
+  }
+  if (bad.length) return partFindings;
+  const keys = new Set(partFindings.map((f) => f.claimKey).filter(Boolean));
+  keys.add(whole.claimKey);
+  const rest = unexplained(seg.text, register.filter((c) => keys.has(c.key)), ctx);
+  if (!rest.any) return partFindings.length > 1 && keys.size > 1 ? partFindings : [whole];
+  const extra = [...rest.entities, ...rest.numbers.map((n) => n.raw)];
+  return [{
+    ...buildFinding({ text: seg.text, start: seg.start, end: seg.end, verdict: 'NEEDS_REVIEW' }, register.find((c) => c.key === whole.claimKey), {
+      why: `Matches ${whole.claimKey}, but the sentence also mentions ${extra.map((e) => `"${e}"`).join(', ')}, which ${whole.claimKey} does not cover. A person should decide.`,
+      suggestedText: null,
+    }),
+    score: whole.score,
+    confidence: 'low',
+  }];
+}
+
+// Split on any "and", "with", "plus" or comma. Only used to look for a second claim inside a
+// sentence that already matched one.
+function splitLoose(seg) {
+  const text = seg.text;
+  const re = /\s*,\s+(?:and\s+|plus\s+)?|\s+(?:and|with|plus|while)\s+|;\s+/gi;
+  const out = [];
+  let last = 0;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    out.push([last, m.index]);
+    last = m.index + m[0].length;
+  }
+  out.push([last, text.length]);
+  return out.map(([a, b]) => {
+    const raw = text.slice(a, b);
+    const lead = raw.length - raw.trimStart().length;
+    const t = raw.trim();
+    return { text: t, start: seg.start == null ? null : seg.start + a + lead, end: seg.start == null ? null : seg.start + a + lead + t.length };
+  }).filter((c) => /[a-z0-9]/i.test(c.text));
 }
 
 // Split a sentence at clause boundaries that usually join independent claims.
@@ -413,9 +663,9 @@ function looksLikeClaim(text) {
   return /\b(?:faster|more|less|fewer|reduce[sd]?|increase[sd]?|improve[sd]?|save[sd]?|cut[s]?|boost[s]?|uptime|customers|users)\b/i.test(text);
 }
 
-function nearestClaims(text, claims, n) {
+function nearestClaims(text, claims, n, opts) {
   return claims
-    .map((c) => ({ c, s: scoreMatch(text, c) }))
+    .map((c) => ({ c, s: scoreMatch(text, c, opts) }))
     .filter((x) => x.s >= 0.35)
     .sort((a, b) => b.s - a.s)
     .slice(0, n)
@@ -448,7 +698,7 @@ export function summarize(findings, register = []) {
 // Judge a single proposed claim sentence (used by the "propose" / "lookup" tools).
 export function lookupClaim(text, claims, opts = {}) {
   const near = (claims || [])
-    .map((c) => ({ claim: c, score: round(scoreMatch(text, c)) }))
+    .map((c) => ({ claim: c, score: round(scoreMatch(text, c, opts)) }))
     .filter((x) => x.score >= (opts.minScore ?? 0.35))
     .sort((a, b) => b.score - a.score)
     .slice(0, opts.limit ?? 5);
