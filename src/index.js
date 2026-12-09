@@ -78,7 +78,17 @@ export const checkCopyAction = action(async (p, c, { svc }) => svc.checkForAgent
   text: p.text, channel: p.channel, extractedClaims: p.extracted_claims,
 }));
 
-export const fixCopyAction = action(async (p, c, { svc }) => svc.fixCopy({ text: p.text, channel: p.channel, extractedClaims: p.extracted_claims }));
+// Fixing every sentence away leaves no copy: return no text and say so, so the agent never offers an
+// empty string as the fix.
+export const fixCopyAction = action(async (p, c, { svc }) => {
+  const fixed = await svc.fixCopy({ text: p.text, channel: p.channel, extractedClaims: p.extracted_claims });
+  if (!fixed.empty) return fixed;
+  return {
+    ...fixed,
+    text: null,
+    instruction: 'Nothing is left of the copy after removing the flagged sentences. There is no fixed version: tell the user to rewrite it by hand from approved claims (get-claims-kit can list them).',
+  };
+});
 
 export const lookupClaimAction = action(async (p, c, { svc }) => ({ matches: await svc.lookup({ query: p.query, limit: p.limit }) }));
 

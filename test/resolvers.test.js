@@ -32,7 +32,7 @@ fakes.atl = {
   async listProjects() { return []; },
 };
 
-const { uiResolver, proposeClaimAction, checkCopyAction, settingsChanges } = await import('../src/index.js');
+const { uiResolver, proposeClaimAction, checkCopyAction, fixCopyAction, settingsChanges } = await import('../src/index.js');
 const context = { accountId: 'judge-account-0000000001', installContext: 'ari:cloud:jira::site/abc' };
 const call = (name, payload = {}) => uiResolver[name]({ payload, context });
 
@@ -96,6 +96,13 @@ describe('agent and UI errors', () => {
     expect((await call('fix', {})).error).toBe('text is required');
     expect((await checkCopyAction({ text: 'null' }, context)).status).toBeTruthy();
     expect((await checkCopyAction({}, context)).error).toBe('text is required');
+  });
+
+  it('fix-copy action returns no text and says to rewrite by hand when nothing is left', async () => {
+    const r = await fixCopyAction({ text: 'Real-time FX hedging is now available.' }, context);
+    expect(r.empty).toBe(true);
+    expect(r.text).toBeNull();
+    expect(r.instruction).toMatch(/rewrite it by hand/);
   });
 
   it('propose-claim refuses prohibited wording with the reason and approved wording', async () => {

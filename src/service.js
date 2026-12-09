@@ -113,7 +113,7 @@ export function createService({ store, atl }) {
       const res = await svc.check(args);
       const nonApproved = res.findings.filter((f) => f.verdict !== 'APPROVED');
       const review = res.needsReview
-        ? ' Sentences with verdict NEEDS_REVIEW are close to a registered claim but not a confident match: do not rewrite them yourself, list them for a person to decide.'
+        ? ' Sentences with verdict NEEDS_REVIEW are close to a registered claim but not a confident match, or say something the claim does not cover: do not rewrite them yourself, list them for a person to decide.'
         : '';
       return {
         status: res.status,

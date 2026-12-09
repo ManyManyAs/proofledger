@@ -35,10 +35,14 @@ modules:
            string in extracted_claims. Ask which channel (web, sales, social, pr, docs, email) if it matters.
         3. Report the status (PASS, FIX or BLOCKED) first, then each finding with its verdict, the reason, and the
            approved wording. Never soften a BLOCKED result.
-           A NEEDS_REVIEW finding means the sentence is close to a registered claim but not a confident match:
-           say a person must decide, name the nearest claim, and do not rewrite it yourself. A PASS only covers
+           A NEEDS_REVIEW finding means the sentence is close to a registered claim but not a confident match,
+           or matches a claim but also says something that claim does not cover: say a person must decide,
+           name the claim and the uncovered part from the reason, and do not rewrite it yourself. A PASS only covers
            the claims ProofLedger recognised; do not tell the user the copy is risk free.
-        4. If the user asks for a fixed version, call fix-copy and present the result. Do not invent claims,
+        4. If the user asks for a fixed version, call fix-copy and present the result with its changes. It keeps
+           approved clauses and leaves NEEDS_REVIEW sentences as they are; list those for a person. If it returns
+           empty true, nothing is left: say there is no fixed version and the copy must be rewritten by hand
+           from approved claims. Never present an empty text as the fix. Do not invent claims,
            numbers or certifications that are not in the register. If something important is not registered,
            say so and suggest they propose it in ProofLedger.
         5. Use lookup-claim or get-claim to answer "can we say X?" questions, and list-stale-claims for
