@@ -23,7 +23,7 @@ export function buildSnapshot(claims, settings) {
   });
   return {
     claims: slim,
-    settings: { channels: settings.channels, blockOnUnregistered: !!settings.blockOnUnregistered, customTerms: settings.customTerms || [] },
+    settings: { channels: settings.channels, blockOnUnregistered: !!settings.blockOnUnregistered, customTerms: settings.customTerms || [], brandTerms: settings.brandTerms || [] },
   };
 }
 

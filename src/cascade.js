@@ -39,6 +39,37 @@ export function decodeEntities(s) {
 const INLINE = 'span|strong|em|b|i|a|code|u|s|sup|sub|mark|small|abbr|del|ins|font|ac:link|ri:[a-z-]+|ac:plain-text-link-body|ac:link-body';
 const INLINE_RE = new RegExp(`</?(?:${INLINE})(?:\\s[^>]*)?/?>`, 'gi');
 
+// Claim keys of "ProofLedger claim" macros on a page (storage format). The macro text is rendered
+// by the app, not stored in the page, so the page check reads the keys from the macro parameters.
+export function macroClaimKeys(html) {
+  const keys = [];
+  const re = /proofledger-claim-macro[\s\S]*?<ac:adf-parameter key="(?:claim-key|claimKey)">\s*([^<]+?)\s*<\/ac:adf-parameter>/g;
+  let m;
+  while ((m = re.exec(String(html || '')))) {
+    const k = /^\s*clm[\s-]*0*(\d+)\s*$/i.exec(m[1]) || /^\s*0*(\d+)\s*$/.exec(m[1]);
+    if (k && !keys.includes(`CLM-${k[1]}`)) keys.push(`CLM-${k[1]}`);
+  }
+  return keys;
+}
+
+// A finding for a macro whose claim can no longer be used, or null when the claim is fine.
+export function macroFinding(key, claim, now = Date.now()) {
+  const expired = claim && claim.status === 'approved' && claim.expiresAt && new Date(claim.expiresAt).getTime() <= now;
+  if (claim && claim.status === 'approved' && !expired) {
+    return { verdict: 'APPROVED', status: 'PASS', claimKey: key, text: claim.canonical, why: `ProofLedger claim macro shows ${key}, which is approved.`, source: 'macro', severity: 0 };
+  }
+  const verdict = !claim ? 'UNREGISTERED' : expired ? 'EXPIRED' : claim.status === 'stale' ? 'STALE'
+    : claim.status === 'expired' ? 'EXPIRED' : claim.status === 'retired' ? 'RETIRED' : 'NOT_APPROVED';
+  const reason = !claim ? 'is not in the register'
+    : verdict === 'STALE' ? `is stale: ${(claim.evidence && claim.evidence.staleReason) || 'its evidence changed'}`
+    : verdict === 'EXPIRED' ? 'has expired'
+    : verdict === 'RETIRED' ? 'was retired' : `is ${claim.status}, not approved`;
+  return {
+    verdict, status: 'BLOCKED', claimKey: key, text: claim ? claim.canonical : key, source: 'macro', severity: 9,
+    why: `A ProofLedger claim macro on this page shows ${key}, which ${reason}. Remove the macro or ask the claim owner for current wording.`,
+  };
+}
+
 export function htmlToText(html) {
   const text = String(html || '')
     .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')

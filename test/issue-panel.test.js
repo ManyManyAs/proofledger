@@ -185,3 +185,20 @@ describe('demo launch copy task', () => {
     expect(ui).toContain(DEMO_COPY);
   });
 });
+
+describe('picking the recall project after demo setup', () => {
+  it('creates the launch copy task as soon as a project is chosen', async () => {
+    const created = [];
+    fakes.atl.createIssue = async (x) => { created.push(x); return 'MKT-900'; };
+    fakes.atl.updateIssue = async (k) => k;
+    await call('loadDemo', { force: true });
+    await call('saveSettings', { settings: { recallProjectKey: '' } });
+    const saved = await call('saveSettings', { settings: { recallProjectKey: 'MKT' } });
+    expect(saved.demoTaskKey).toBe('MKT-900');
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({ projectKey: 'MKT', labels: ['proofledger-demo'] });
+    // Saving the same project again does not create another one.
+    await call('saveSettings', { settings: { recallProjectKey: 'MKT' } });
+    expect(created).toHaveLength(1);
+  });
+});

@@ -209,12 +209,25 @@ rw('recheckEvidence', async (p, c, { cascade }) => {
 });
 r('syncRegister', async () => syncSnapshot({ force: true }));
 r('getSettings', async (p, c, { store, atl }) => ({ settings: await store.getSettings(), projects: await atl.listProjects().catch(() => []) }));
-rw('saveSettings', async (p, c, { store }) => store.saveSettings(p.settings));
+rw('saveSettings', async (p, c, { store, atl }) => {
+  const before = await store.getSettings();
+  const saved = await store.saveSettings(p.settings);
+  // The demo launch copy task needs a project: create it as soon as one is picked.
+  if (saved.recallProjectKey && saved.recallProjectKey !== before.recallProjectKey
+      && (await store.getClaim('CLM-26').catch(() => null))) {
+    const key = await ensureDemoTask(store, atl);
+    if (key) return { ...saved, demoTaskKey: key };
+  }
+  return saved;
+});
 rw('importFromPage', async (p, c, { svc }) => svc.importFromPage(String(p.pageId).replace(/\D/g, '') || p.pageId, actorOf(c)));
-rw('loadDemo', async (p, c, { store }) => {
+rw('loadDemo', async (p, c, { store, svc }) => {
   const existing = await store.listClaims();
   if (existing.length && !p.force) return { loaded: 0, message: 'Register is not empty.' };
-  return { loaded: await store.seed(demoClaims(new Date()), actorOf(c) || 'demo') };
+  const loaded = await store.seed(demoClaims(new Date()), actorOf(c) || 'demo');
+  // Seeding resets evidence pins, so restore the evidence page and pin the claims to it again.
+  const evidence = await svc.seedEvidencePage(actorOf(c) || 'demo', { restore: true }).catch(() => null);
+  return { loaded, pinned: evidence ? evidence.pinned : [] };
 });
 rw('seedEvidencePage', async (p, c, { svc }) => svc.seedEvidencePage(actorOf(c)));
 // A Jira task holding the demo launch copy, so the Claims check panel and the workflow gate have

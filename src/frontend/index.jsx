@@ -168,7 +168,7 @@ function CheckTab({ call, onOpen, onPropose }) {
         </Box>
       ) : null}
       {recorded ? (
-        <SectionMessage appearance="confirmation">
+        <SectionMessage appearance="success">
           <Text>{recorded.message}</Text>
         </SectionMessage>
       ) : null}
@@ -237,7 +237,7 @@ function AuditTab({ call, onOpen, refreshKey }) {
         <LoadingButton isLoading={busy} isDisabled={busy} onClick={exportAudit}>Export to Confluence</LoadingButton>
       </Inline>
       {msg ? (
-        <SectionMessage appearance="confirmation">
+        <SectionMessage appearance="success">
           <Text>Exported {msg.events} events to "{msg.page.title}".</Text>
           {msg.page.url ? <Link href={msg.page.url} openNewTab>Open the page</Link> : null}
         </SectionMessage>
@@ -299,7 +299,7 @@ function SettingsTab({ call, reload, onSettings }) {
 
   return (
     <Stack space="space.300">
-      {msg ? <SectionMessage appearance="confirmation"><Text>{msg}</Text></SectionMessage> : null}
+      {msg ? <SectionMessage appearance="success"><Text>{msg}</Text></SectionMessage> : null}
       <Stack space="space.100">
         <Heading size="small">Import claims from Confluence</Heading>
         <Text>Paste a page ID or URL of a facts page. Table rows (claim, quote) or risky sentences become draft claims pinned to that page. Edits that remove a quote mark the claim stale.</Text>
