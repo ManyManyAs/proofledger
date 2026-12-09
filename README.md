@@ -1,6 +1,6 @@
 # ProofLedger
 
-**A register of approved product claims for Jira and Confluence, tied to evidence and enforced wherever copy gets written: in Jira, in Confluence, in Rovo and over MCP.**
+**ProofLedger keeps the list of product claims your company is allowed to make, each tied to the sentence or release that proves it. When that proof changes, the claim is marked stale and a Jira task lists every page that still says it. A Jira workflow gate, an issue panel, Rovo and any MCP client check new copy against the same list.**
 
 Marketing, sales and PR repeat claims like "SOC 2 Type II", "99.95% uptime" or "trusted by 4,000 businesses", and each one is only true while its evidence holds. When a report lapses or a release is rolled back, nobody knows which web pages, decks and emails now say something false.
 
@@ -10,25 +10,29 @@ Marketing, sales and PR repeat claims like "SOC 2 Type II", "99.95% uptime" or "
 
 You need a Jira + Confluence site where you are an admin. Each step lists what you should see.
 
-1. **Install.** Installation link: see the Devpost submission. Install on both Jira and Confluence.
+1. **Install.** Open the [installation link](https://developer.atlassian.com/console/install/8d2dc93c-bc10-41f8-a95e-ac112f2fb2b2?signature=AYABeMIvwvz%2BtkIkRbHo4kha%2FekAAAADAAdhd3Mta21zAEthcm46YXdzOmttczp1cy13ZXN0LTI6NzA5NTg3ODM1MjQzOmtleS83MDVlZDY3MC1mNTdjLTQxYjUtOWY5Yi1lM2YyZGNjMTQ2ZTcAuAECAQB4CxqLTo9l4lqXuFjNim1xJM%2Bp%2F3TVP9xHS2BrU5DRRucB7pUyXxC4thoCVGzD8m1clQAAAH4wfAYJKoZIhvcNAQcGoG8wbQIBADBoBgkqhkiG9w0BBwEwHgYJYIZIAWUDBAEuMBEEDM%2B5CvBVUkXyOycncQIBEIA7O0Cm%2BCEKJ%2Fk8Lv4TPH9lHThtZGDXj3dF9j9DIyBhZl6HJY7Af0v57WZpSrY9yljiSSHRtFIUbpv2kr4AB2F3cy1rbXMAS2Fybjphd3M6a21zOmV1LXdlc3QtMTo3MDk1ODc4MzUyNDM6a2V5LzQ2MzBjZTZiLTAwYzMtNGRlMi04NzdiLTYyN2UyMDYwZTVjYwC4AQICAHi9bVMAkme4qVQX1fQHo6ePw3H40A7cGfz7yrmSfBWMXgEuZbcIIu5w9h%2BKT%2ByJjGaJAAAAfjB8BgkqhkiG9w0BBwagbzBtAgEAMGgGCSqGSIb3DQEHATAeBglghkgBZQMEAS4wEQQMoHdrMRY9NFR1k2VoAgEQgDv1FsapSkXBlmGY98T4i5hzZQ9Pc46jdc%2FuiDOTgIhd7M93Q8Ez5EWtMX0y9VRzQx0vLk368dhSzfnsoQAHYXdzLWttcwBLYXJuOmF3czprbXM6dXMtZWFzdC0xOjcwOTU4NzgzNTI0MzprZXkvNmMxMjBiYTAtNGNkNS00OTg1LWI4MmUtNDBhMDQ5NTJjYzU3ALgBAgIAeDYASx0XCjkny4iLV6vz%2BKtEGSGT6kdt0QRpkn6D%2FlVEAXs1h%2FDZxpeGNRwkzTVyHpwAAAB%2BMHwGCSqGSIb3DQEHBqBvMG0CAQAwaAYJKoZIhvcNAQcBMB4GCWCGSAFlAwQBLjARBAzGnpLESqz77dd25RcCARCAO2MBLeVBpsG61q7B%2BKFKyzkZ8UtGznQSStNALr01ap6IVgeuOSHufwRQS4VmVXeTH%2FdERBCvfYwEdt5GAgAAAAAMAAAQAAAAAAAAAAAAAAAAAL7BxMLkkKblfvTQZ15Ypdj%2F%2F%2F%2F%2FAAAAAQAAAAAAAAAAAAAAAQAAADLglGu8SAFXdeLjIRq10CRQHIwnqHDUUCtempLTNwEgKBEchfsAPb3kuLOoid1RyiWzgr57VBBVvMzDrZgBy2VzkY0%3D&product=jira&product=confluence) and install on both Jira and Confluence on the same site.
    *Expected:* ProofLedger appears under **Apps** in Jira.
-2. **Set up the demo.** In Jira open **Apps > ProofLedger** and click **Set up the Lumora Pay demo**. In the **Getting started** checklist, pick a Jira project for recall tasks.
+2. **Set up the demo.** In Jira open **Apps > ProofLedger** and click **Set up the Lumora Pay demo**. In the **Getting started** checklist, pick a Jira project for recall tasks (a company-managed one, if you want to try the workflow gate in step 7).
    *Expected:* a register of 26 claims for the fictional company Lumora Pay, a Confluence page "Lumora Pay: Security & Compliance Facts" that the claims are pinned to, one sample publication (the Security page), a Jira task "Launch page copy: Lumora Pay Wallets" in your recall project holding the same launch copy, and all three checklist items ticked.
 3. **Overview.** Open the **Overview** tab.
    *Expected:* tiles for approved, stale or expired, waiting for approval and open recalls, a status donut, claims by category, and claims expiring soon.
 4. **Check copy.** Open **Check**. The sample Lumora Pay launch copy is already in the box. Click **Check copy**.
    *Expected:* **BLOCKED**, with 2 PROHIBITED ("best payments platform", "SOC 2 certified"), 1 NUMBER MISMATCH ("3x faster" against the approved "up to 40% faster") and 1 STALE (real-time FX hedging). Click **Fix with approved wording**: the fixed copy uses the approved wording and drops the stale claim, and its status is PASS.
-5. **Approvals and the two-person rule.** Open **Approvals**, open **CLM-26** (requested by Marcus Lee), check the evidence and approve it.
-   *Expected:* CLM-26 becomes approved and the Audit tab records who approved which wording on which evidence. Now click **Propose claim** in Register, enter any wording and an evidence link (any https:// URL), and click Propose. The claim opens, and the two-person rule stops you approving your own proposal.
-   *Expected:* approving is blocked: "Two-person rule: someone else must approve this claim."
+5. **Approvals and the two-person rule.** Open **Approvals**, open **CLM-26** (requested by the demo user Marcus Lee), check the evidence and approve it.
+   *Expected:* CLM-26 becomes approved and the Audit tab shows who approved which wording on which evidence version.
+   Then try your own claim: in **Register** click **Propose claim**, type any wording and any https:// link as evidence, click Propose and open the new claim.
+   *Expected:* instead of Approve you see "Two-person rule: someone else must approve this claim."
 6. **Simulate evidence change.** Back on **Overview**, click **Simulate evidence change**. This removes a pinned sentence from the evidence page and runs the cascade at once.
-   *Expected:* CLM-1 ("Lumora Pay has a SOC 2 Type II report") turns **STALE** and a recall task opens in your recall project, listing the Security page publication. The ProofLedger byline on the evidence page shows CLM-1 as stale. Optional: on any Confluence page insert the **ProofLedger claim** macro with key CLM-1 before you simulate; after the simulation, reload the page and the macro turns red with the reason. Then open **Recall** and click **Find unrecorded copies** on CLM-13 ("Real-time FX hedging is now available"): it lists Jira issues that use this stale wording although nobody recorded them as publications.
+   *Expected:* CLM-1 ("Lumora Pay has a SOC 2 Type II report") turns **STALE** and a recall task opens in your recall project, listing the Security page publication. The ProofLedger byline on the evidence page shows CLM-1 as stale. A real page edit is picked up the same way within 5 minutes.
+   Optional, before you simulate: on any Confluence page insert the **ProofLedger claim** macro with key CLM-1 and publish. After the simulation, reload the page: the macro turns red with the reason.
+   Then open **Recall** and click **Find unrecorded copies** on CLM-13 ("Real-time FX hedging is now available").
+   *Expected:* the demo task "Launch page copy: Lumora Pay Wallets" is listed as **not recorded**: it uses the stale wording, and nobody recorded it as a publication.
 7. **Workflow gate** (company-managed project). **Project settings > Workflows**, edit the workflow, select a transition (for example to Done), **Validators > Add validator > ProofLedger claims gate**, then publish the workflow. Create an issue with the description "Lumora Pay is SOC 2 certified." and run that transition.
    *Expected:* the transition is refused with "ProofLedger blocked this transition because the copy uses claims that cannot be published: CLM-1 (PROHIBITED). Open the "Claims check" panel on this issue to see why and get fixed copy."
 8. **Claims check issue panel.** Open the demo task "Launch page copy: Lumora Pay Wallets" (or the issue from step 7) and open **Claims check** from the issue's apps button.
    *Expected:* BLOCKED with the same verdicts as the Check tab, a warning that the publish gate will block the transition, and **Show fixed copy**. Click **Apply fixed copy**, then **Replace description**: the description now holds the fixed copy, the panel reloads with the new verdict, and the Audit tab lists "fixed copy applied" for the issue. On a recall task the panel says it is a ProofLedger recall task and does not judge it, because it quotes the stale claim on purpose.
 9. **Rovo.** Rovo must be enabled on the site. In Rovo chat pick **Claims Counsel** and try a starter: "Can we say we are SOC 2 certified?", "What did we publish that is now stale?" or "Give me approved claims for a sales email".
-   *Expected:* answers built from the register, with verdicts and approved wording. It never softens a BLOCKED result.
+   *Expected:* answers built from the register, with verdicts and approved wording. BLOCKED results come straight from the check-copy tool, and the agent is told to report them as they are.
 10. **MCP.** A site admin opens admin.atlassian.com > **Apps > Sites > Connected apps > ProofLedger** and turns on **Expose tools to MCP-compatible apps**. Add this to your MCP client (Claude, Cursor, VS Code) and sign in with OAuth when asked:
 
     ```json
@@ -50,7 +54,7 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 |---|---|
 | **Register** | Approved wording, aliases, prohibited variants, required qualifiers, allowed channels, expiry, owner and approver for every claim. Lives in Jira (global page). |
 | **Overview** | Status tiles, a status donut, claims by category, the latest stale claim with its recall, and claims expiring soon. |
-| **Evidence pinning** | Each claim is pinned to a sentence on a Confluence page or to a Jira release (fix version). |
+| **Evidence pinning** | Each claim is pinned to a sentence on a Confluence page, a Jira release (fix version), or a link to any document plus an expiry date. |
 | **Cascade** | Evidence changes, the claim goes **STALE**, and a recall task opens in Jira listing every recorded publication of that claim. Triggers: quoted sentence edited or removed, page deleted or trashed, Jira version unreleased, archived or deleted, claim expiry. |
 | **Copy search (blast radius)** | Copy published without being recorded is found too: for a stale or expired claim, ProofLedger searches Confluence and Jira for its approved wording and prohibited variants, lists every page and issue that contains them, and marks which are not recorded. New recall tasks list these possible copies. |
 | **Renewal reminders** | Every day, approved claims that expire within the lead time (Settings, default 30 days) get one "Renew evidence" task. |
@@ -71,7 +75,7 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 |---|---|
 | ![Overview](docs/overview.png) | ![Check copy](docs/check.png) |
 | ![Claims check panel on a Jira issue](docs/issue-panel.png) | ![Copy search for a stale claim](docs/copy-search.png) |
-| ![Evidence changed on a stale claim](docs/evidence-changed.png) | ![How ProofLedger works](docs/architecture.png) |
+| ![Evidence changed on a stale claim](docs/evidence-changed.png) | |
 
 ## MCP tools
 
