@@ -1,8 +1,8 @@
 // Use cases shared by the MCP/Rovo actions, the UI resolvers and the Jira/Confluence modules.
-import { checkCopy, lookupClaim } from './engine/engine.js';
+import { checkCopy, lookupClaim, summarize } from './engine/engine.js';
 import { findRiskTerms } from './engine/lexicon.js';
 import { splitSentences, containsNormalized } from './engine/normalize.js';
-import { htmlToText, quoteStillPresent } from './cascade.js';
+import { htmlToText, quoteStillPresent, macroClaimKeys, macroFinding } from './cascade.js';
 import { newestFirst } from './store/store.js';
 
 const MAX_FINDINGS = 25;
@@ -397,7 +397,14 @@ export function createService({ store, atl }) {
     async checkPage(pageId) {
       const page = await atl.getPage(pageId);
       if (!page) return null;
-      const res = await svc.check({ text: htmlToText(page.body) });
+      let res = await svc.check({ text: htmlToText(page.body) });
+      // "ProofLedger claim" macros render their wording at view time, so judge their claims directly.
+      const macroKeys = macroClaimKeys(page.body);
+      if (macroKeys.length) {
+        const extra = [];
+        for (const key of macroKeys) extra.push(macroFinding(key, await store.getClaim(key).catch(() => null)));
+        res = { ...summarize([...(res.findings || []), ...extra], { length: res.registerSize || 0 }), registerSize: res.registerSize };
+      }
       const asEvidence = await store.claimsByPage(pageId);
       return { page: { id: page.id, title: page.title }, result: res, evidenceFor: asEvidence.map((c) => ({ key: c.key, status: c.status })) };
     },

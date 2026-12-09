@@ -273,3 +273,21 @@ describe('small service fixes', () => {
     expect((await svc.getClaim(' clm-1 ')).claim.key).toBe('CLM-1');
   });
 });
+
+describe('page check with ProofLedger claim macros', () => {
+  const macro = (key) => `<ac:adf-extension><ac:adf-node type="extension"><ac:adf-attribute key="extension-key">a/b/static/proofledger-claim-macro</ac:adf-attribute><ac:adf-attribute key="parameters"><ac:adf-parameter key="guest-params"><ac:adf-parameter key="claim-key">${key}</ac:adf-parameter></ac:adf-parameter></ac:adf-attribute></ac:adf-node></ac:adf-extension>`;
+  it('passes a page whose macro shows an approved claim', async () => {
+    atl.pages.set('2001', { id: '2001', title: 'One-pager', version: 1, body: `<p>Our security story.</p>${macro('CLM-1')}` });
+    const r = await svc.checkPage('2001');
+    expect(r.result.status).toBe('PASS');
+  });
+  it('blocks the page once the macro claim goes stale', async () => {
+    const c = await store.getClaim('CLM-1');
+    await store.saveClaim({ ...c, status: 'stale', evidence: { ...c.evidence, staleReason: 'the quoted sentence was removed' } }, 'test');
+    atl.pages.set('2001', { id: '2001', title: 'One-pager', version: 1, body: `<p>Our security story.</p>${macro('CLM-1')}` });
+    const r = await svc.checkPage('2001');
+    expect(r.result.status).toBe('BLOCKED');
+    expect(r.result.findings.find((f) => f.source === 'macro')).toMatchObject({ claimKey: 'CLM-1', verdict: 'STALE' });
+    expect(r.result.summary).toMatch(/^BLOCKED: 1 STALE/);
+  });
+});
