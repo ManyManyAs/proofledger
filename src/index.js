@@ -114,6 +114,42 @@ export const recordPublicationAction = action(async (p, c, { svc }) => svc.recor
 
 export const getClaimsKitAction = action(async (p, c, { svc }) => svc.claimsKit({ channel: p.channel, topic: p.topic }));
 
+// ---------- Issue copy: shared by the "Claims check" issue panel and the workflow gate ----------
+
+// The copy an issue carries: its summary and description, as plain text.
+export function issueText(issue) {
+  const f = (issue && issue.fields) || {};
+  return [f.summary, adfToText(f.description)].filter(Boolean).join('\n');
+}
+
+// Checks an issue's copy against the register. Returns what the panel shows and whether the gate would block.
+export async function buildIssueCheck(issue, svc) {
+  const text = issueText(issue);
+  const res = await svc.check({ text });
+  return {
+    issueKey: (issue && issue.key) || null,
+    status: res.status,
+    summary: res.summary,
+    text,
+    findings: (res.findings || []).map((f) => ({
+      verdict: f.verdict, status: f.status || null, claimKey: f.claimKey || null, text: f.text,
+      why: f.why || null, suggestedText: f.suggestedText || null,
+    })),
+    gateWouldBlock: res.status === 'BLOCKED',
+  };
+}
+
+// The workflow gate's message: the blocked claims by key, and where to see the details.
+export function gateErrorMessage(findings) {
+  const blocked = (findings || []).filter((f) => f.status === 'BLOCKED');
+  const keys = [...new Set(blocked.map((f) => f.claimKey).filter(Boolean))];
+  const parts = keys.map((k) => `${k} (${blocked.find((f) => f.claimKey === k).verdict.replace(/_/g, ' ')})`);
+  const loose = blocked.filter((f) => !f.claimKey);
+  if (loose.length) parts.push(`${loose.length} unregistered claim${loose.length === 1 ? '' : 's'}`);
+  const what = parts.length ? `: ${parts.join(', ')}` : '';
+  return `ProofLedger blocked this transition because the copy uses claims that cannot be published${what}. Open the "Claims check" panel on this issue to see why and get fixed copy.`;
+}
+
 // ---------- UI resolvers ----------
 
 const resolver = new Resolver();
@@ -183,6 +219,12 @@ rw('simulateEvidenceChange', async (p, c, { svc, cascade }) => {
   return svc.simulateEvidenceChange({ actor: actorOf(c), cascade });
 });
 r('checkPage', async (p, c, { svc }) => svc.checkPage(p.pageId));
+// Jira issue panel: the issue's summary and description against the register.
+r('checkIssue', async (p, c, { svc, atl }) => {
+  const key = c.extension && c.extension.issue && (c.extension.issue.key || c.extension.issue.id);
+  if (!key) return { error: 'Open an issue to check its copy.' };
+  return buildIssueCheck(await atl.getIssue(key), svc);
+});
 
 export const uiResolver = resolver.getDefinitions();
 
@@ -273,13 +315,9 @@ export async function publishGate(args) {
     const { svc, atl } = await local();
     const key = args && args.issue && (args.issue.key || args.issue.id);
     if (!key) return { result: true };
-    const issue = await atl.getIssue(key);
-    const text = [issue.fields.summary, adfToText(issue.fields.description)].filter(Boolean).join('\n');
-    const res = await svc.check({ text });
-    if (res.status !== 'BLOCKED') return { result: true };
-    const bad = res.findings.filter((f) => f.status === 'BLOCKED').slice(0, 3)
-      .map((f) => `${f.verdict}${f.claimKey ? ` ${f.claimKey}` : ''}: "${f.text.slice(0, 80)}"`).join('; ');
-    return { result: false, errorMessage: `ProofLedger blocked this transition. ${bad}. Open ProofLedger > Check to fix the copy.` };
+    const res = await buildIssueCheck(await atl.getIssue(key), svc);
+    if (!res.gateWouldBlock) return { result: true };
+    return { result: false, errorMessage: gateErrorMessage(res.findings) };
   } catch (e) {
     console.error(e);
     // Fail open on platform errors so a ProofLedger outage never locks a workflow.
