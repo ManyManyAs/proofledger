@@ -153,6 +153,19 @@ export const CONTROL = [
   'Lumora Pay помогает командам. Lumora Pay is ISO 27001 certified.',
   'Our fraud model uses α = 0.05 and the β SDK. Lumora Pay is ISO 27001 certified.',
   'Plans start at $1,000 a month. There are no setup fees on any plan.',
+  // A stock marketing aside after an approved claim is not an extra claim.
+  'Lumora Pay has a SOC 2 Type II report, so you can focus on growth.',
+  'Lumora Pay is ISO 27001 certified, right out of the box.',
+  'Lumora Pay is a PCI DSS Level 1 service provider, backed by our team.',
+  'Customer data is encrypted at rest with AES-256 and in transit with TLS 1.2+, which means peace of mind.',
+  'We never sell customer data, as always.',
+  'EU customer data is stored in EU data centers, and you can verify it anytime.',
+  'Customer data is not used to train AI models and that is just the start.',
+  'The Lumora Pay API has a 99.95% uptime SLA for teams large and small.',
+  'Trusted by more than 4,000 businesses for you and your customers.',
+  'Rated 4.8 out of 5 on G2, so you can focus on growth.',
+  'Lumora Pay integrates with more than 60 accounting and ERP tools, right out of the box.',
+  'Payment API median latency is under 200 ms, backed by our team.',
 ];
 
 describe('red team: no false APPROVED', () => {

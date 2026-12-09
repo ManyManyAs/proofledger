@@ -760,8 +760,12 @@ function residualFindings(seg, whole, judge, register, opts, ctx) {
 // uses, and that no other approved claim explains, is returned. Figures, one-letter tokens and a
 // few filler words ("using", "or higher") are not new content. Lead-in context before the claim
 // ("Our founder worked at N.A.S.A. and ...") is left alone.
-// Pointers to a source ("see <link>", "learn more") are not claims either.
-const EXTRA_FILLER = new Set(['us', 'use', 'via', 'higher', 'later', 'above', 'newer', 'greater', 'also', 'see', 'visit', 'read', 'learn', 'more', 'detail', 'here']);
+// Pointers to a source ("see <link>", "learn more") are not claims either, nor stock marketing
+// asides ("so you can focus on growth", "right out of the box", "as always", "backed by our team",
+// "for teams large and small", "for you and your customers"). Stemmed forms.
+const EXTRA_FILLER = new Set(['us', 'use', 'via', 'higher', 'later', 'above', 'newer', 'greater', 'also', 'see', 'visit', 'read', 'learn', 'more', 'detail', 'here',
+  'so', 'focu', 'growth', 'just', 'start', 'back', 'team', 'right', 'out', 'box', 'mean', 'peace', 'mind', 'alway', 'verify', 'anytime',
+  'large', 'small', 'alike', 'customer']);
 function contentTokens(text, terms) {
   // "US" (the country) is a stopword ("us") once lower-cased; keep it. ("using" stems to "us",
   // which is why "us" itself is filler.)
