@@ -145,6 +145,16 @@ describe('fixCopy output', () => {
     }
   });
 
+  it('spliceClean drops a dangling connector before a line break', () => {
+    const t = 'A is fast, and B is now live.\nNext line.';
+    const i = t.indexOf('B is now live');
+    expect(spliceClean(t, i, i + 'B is now live'.length, '')).toBe('A is fast.\nNext line.');
+  });
+  it('spliceClean removes the bare marker of a removed list item', () => {
+    const t = '- One.\n- Two is live.\n- Three.';
+    const i = t.indexOf('Two');
+    expect(spliceClean(t, i, i + 'Two is live.'.length, '')).toBe('- One.\n- Three.');
+  });
   it('spliceClean lowercases approved wording that lands mid-sentence, but not proper nouns', () => {
     const t = 'Trusted by banks, we sell no data.';
     expect(spliceClean(t, 18, t.length, 'We never sell customer data')).toBe('Trusted by banks, we never sell customer data.');

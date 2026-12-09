@@ -43,7 +43,7 @@ function DemoSetup({ call, reload }) {
   return (
     <EmptyState
       header="Your claims register is empty"
-      description="Set up the Lumora Pay demo in one click: a register of 25 claims, a Confluence evidence page they are pinned to, and a sample publication. Or import your own facts page in Settings."
+      description="Set up the Lumora Pay demo in one click: a register of 26 claims (one waiting for approval), a Confluence evidence page they are pinned to, and a sample publication. Or import your own facts page in Settings."
       primaryAction={<LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={setup}>Set up the Lumora Pay demo</LoadingButton>}
       secondaryAction={<Button isDisabled={busy} onClick={loadOnly}>Load the register only</Button>}
     />
@@ -364,7 +364,7 @@ function SettingsTab({ call, reload, onSettings }) {
       </Stack>
       <Stack space="space.100">
         <Heading size="small">Demo data</Heading>
-        <Text>Reset puts back the 25 Lumora Pay claims, restores the evidence page and records one sample publication. Simulate removes a pinned sentence from that page so the cascade runs in seconds.</Text>
+        <Text>Reset puts back the 26 Lumora Pay claims, restores the evidence page and records one sample publication. Simulate removes a pinned sentence from that page so the cascade runs in seconds.</Text>
         <Inline space="space.100" shouldWrap>
           <Button isDisabled={busy} onClick={loadDemo}>Load Lumora Pay demo register</Button>
           <Button appearance="warning" isDisabled={busy} onClick={resetDemo}>Reset demo</Button>

@@ -634,7 +634,7 @@ export function spliceClean(text, start, end, replacement) {
   }
   const CONNECTOR_END = /(?:\s*,\s*(?:and|while|plus|but|with)?|\s*;|\s+(?:and|with|plus))\s*$/i;
   const CONNECTOR_START = /^\s*(?:,\s*(?:and|while|plus|but|with)\s+|;\s*|(?:and|with|plus)\s+)/i;
-  if (/^\s*(?:[.!?]|$)/.test(after) && CONNECTOR_END.test(before) && !atSentenceStart) {
+  if (/^[ \t]*(?:[.!?]|\r?\n|$)/.test(after) && CONNECTOR_END.test(before) && !atSentenceStart) {
     // "X, and [removed]." -> "X."
     before = before.replace(CONNECTOR_END, '');
     const term = /([.!?])\s*$/.exec(original);
@@ -645,6 +645,15 @@ export function spliceClean(text, start, end, replacement) {
     after = after.replace(/^([a-z])/, (m) => m.toUpperCase());
   } else if (atSentenceStart && /^\s*[.!?]/.test(after)) {
     after = after.replace(/^\s*[.!?]+/, '');
+  }
+  // A removed list item leaves its bare marker ("- ", "2. ") behind: drop that line.
+  const lineStart = before.lastIndexOf('\n') + 1;
+  const lineHead = before.slice(lineStart);
+  const lineTail = /^[^\n]*/.exec(after)[0];
+  if (/^\s*(?:[-*+•]|\d+[.)]|[a-z][.)])\s*$/.test(lineHead) && !lineTail.trim()) {
+    before = before.slice(0, Math.max(0, lineStart - 1));
+    after = after.slice(lineTail.length);
+    if (!before) after = after.replace(/^\r?\n/, '');
   }
   return before + after;
 }
