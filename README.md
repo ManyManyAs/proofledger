@@ -56,6 +56,7 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 | **Overview** | Status tiles, a status donut, claims by category, the latest stale claim with its recall, and claims expiring soon. |
 | **Evidence pinning** | Each claim is pinned to a sentence on a Confluence page, a Jira release (fix version), or a link to any document plus an expiry date. |
 | **Cascade** | Evidence changes, the claim goes **STALE**, and a recall task opens in Jira listing every recorded publication of that claim. Triggers: quoted sentence edited or removed, page deleted or trashed, Jira version unreleased, archived or deleted, claim expiry. |
+| **Evidence diff** | When a pinned sentence is edited, the claim shows what changed and suggests the closest new sentence to pin. Re-pinning sends the claim back for approval. |
 | **Copy search (blast radius)** | Copy published without being recorded is found too: for a stale or expired claim, ProofLedger searches Confluence and Jira for its approved wording and prohibited variants, lists every page and issue that contains them, and marks which are not recorded. New recall tasks list these possible copies. |
 | **Renewal reminders** | Every day, approved claims that expire within the lead time (Settings, default 30 days) get one "Renew evidence" task. |
 | **Copy checker** | Deterministic engine: splits copy into sentences and clauses, finds objective claims (certifications, security, performance, numbers, superlatives, environmental, pricing, AI) and matches them to the register. Returns `PASS / FIX / BLOCKED` with a verdict per sentence: `APPROVED`, `APPROVED_CHANNEL_MISMATCH`, `NEEDS_QUALIFIER`, `NUMBER_MISMATCH`, `NEEDS_REVIEW`, `UNREGISTERED`, `STALE`, `EXPIRED`, `PROHIBITED`, each with a confidence. A sentence that is only close to a claim gets `NEEDS_REVIEW`: the engine does not guess, a person decides. Brand names set in Settings are ignored when matching, so "Lumora Pay is SOC 2 certified" and "We are SOC 2 certified" match the same claim. |
@@ -97,8 +98,8 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 | Scope | Why |
 |---|---|
 | `storage:app` | Keep the register, history, publications and settings in Forge storage. |
-| `read:jira-work` | Read issues for the workflow gate, and projects and versions for recall tasks and release evidence. |
-| `write:jira-work` | Create recall and renewal tasks. |
+| `read:jira-work` | Read issues for the workflow gate, the issue panel and copy search, and projects and versions for recall tasks and release evidence. |
+| `write:jira-work` | Create recall and renewal tasks, and replace an issue description when a user clicks **Apply fixed copy** (as that user). |
 | `read:page:confluence` | Read evidence pages to check that pinned quotes are still there. |
 | `search:confluence` | Search Confluence for pages that still use a stale claim's wording (copy search). Read only. |
 | `read:confluence-content.summary` | Read page summaries (title, version) when finding the demo evidence page and the register mirror. |
@@ -117,10 +118,12 @@ src/
   engine/      normalize.js, lexicon.js, engine.js   copy checker
   store/       store.js                              Custom Entities + memory backend for tests
   cascade.js                                         stale, recall and renewal logic
+  blast.js                                           copy search for unrecorded copies
+  evidence-diff.js                                   closest new sentence when evidence changes
   snapshot.js                                        Jira -> Confluence register mirror + outbox
   service.js                                         use cases shared by UI, Rovo and MCP
   atlassian.js                                       Jira / Confluence REST
-  frontend/    index.jsx (Jira global page), overview.jsx, recall.jsx, modals.jsx, byline.jsx,
+  frontend/    index.jsx (Jira global page), overview.jsx, recall.jsx, modals.jsx, evidence-change.jsx, byline.jsx,
                issue-panel.jsx (Jira issue panel), claim-macro.jsx (Confluence macro)
   demo/        lumora.js                             demo register for "Lumora Pay"
 ```
