@@ -285,6 +285,17 @@ modules:
       dynamicProperties:
         function: byline-props-fn
 
+  confluence:macro:
+    - key: proofledger-claim-macro
+      title: ProofLedger claim
+      description: Insert an approved claim that stays in sync with the register
+      icon: resource:static-assets;icon.svg
+      resource: claim-macro-ui
+      render: native
+      resolver:
+        function: ui-resolver-fn
+      config: true
+
   trigger:
     - key: version-changed
       function: version-fn
@@ -341,6 +352,8 @@ resources:
     path: src/frontend/byline.jsx
   - key: issue-panel-ui
     path: src/frontend/issue-panel.jsx
+  - key: claim-macro-ui
+    path: src/frontend/claim-macro.jsx
   - key: static-assets
     path: static
 

@@ -20,6 +20,7 @@ Marketing, sales and PR teams constantly repeat product claims: "SOC 2 Type II",
 | **Workflow gate** | A Jira workflow validator blocks transitions (e.g. "Ready to publish") when the issue's copy contains BLOCKED claims. |
 | **Claims check panel** | A panel on every Jira issue checks its summary and description, lists each finding with the approved wording, shows fixed copy, and warns when the workflow gate will block publishing. |
 | **Confluence byline** | Every page shows its claims status, or "Evidence for N claims" on evidence pages. |
+| **Claim macro** | Insert an approved claim into any Confluence page with the *ProofLedger claim* macro. It shows the approved wording while the claim is valid and turns into a red warning by itself when the claim goes stale, expires or is retired. |
 
 ## MCP tools
 
