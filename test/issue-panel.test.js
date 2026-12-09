@@ -1,0 +1,141 @@
+// "Claims check" issue panel and the workflow gate message, with Forge storage and REST faked.
+import { describe, it, expect, vi, beforeAll } from 'vitest';
+
+const fakes = vi.hoisted(() => ({ atl: null }));
+
+vi.mock('@forge/resolver', () => ({
+  default: class {
+    constructor() { this.defs = {}; }
+    define(name, fn) { this.defs[name] = fn; }
+    getDefinitions() { return this.defs; }
+  },
+}));
+
+vi.mock('../src/store/store.js', async (importOriginal) => {
+  const orig = await importOriginal();
+  const backend = orig.createMemoryBackend();
+  return { ...orig, createKvsBackend: async () => backend };
+});
+
+// Descriptions in these tests are plain strings standing in for ADF.
+vi.mock('../src/atlassian.js', () => ({
+  createAtlassian: () => fakes.atl,
+  adfToText: (d) => (typeof d === 'string' ? d : ''),
+}));
+
+const ISSUES = {
+  'MKT-1': { key: 'MKT-1', fields: { summary: 'Security page refresh', description: 'Lumora Pay is SOC 2 certified and reconciles payouts 60% faster.' } },
+  'MKT-2': { key: 'MKT-2', fields: { summary: 'Team offsite agenda', description: 'Lunch is at noon.' } },
+  'MKT-3': { key: 'MKT-3', fields: { summary: 'Launch blog', description: null } },
+};
+
+fakes.atl = {
+  async getIssue(key) {
+    if (!ISSUES[key]) throw new Error(`no issue ${key} (404)`);
+    return ISSUES[key];
+  },
+  async getPage() { return null; },
+  async firstSpace() { return null; },
+  async listProjects() { return []; },
+};
+
+const { uiResolver, buildIssueCheck, issueText, gateErrorMessage, publishGate } = await import('../src/index.js');
+const jira = 'ari:cloud:jira::site/abc';
+const call = (name, payload = {}, extension = {}) => uiResolver[name]({
+  payload, context: { accountId: 'judge-account-0000000001', installContext: jira, extension },
+});
+
+beforeAll(async () => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  await call('loadDemo');
+});
+
+describe('issueText', () => {
+  it('joins summary and description and skips what is missing', () => {
+    expect(issueText(ISSUES['MKT-1'])).toBe('Security page refresh\nLumora Pay is SOC 2 certified and reconciles payouts 60% faster.');
+    expect(issueText(ISSUES['MKT-3'])).toBe('Launch blog');
+    expect(issueText(null)).toBe('');
+    expect(issueText({})).toBe('');
+  });
+});
+
+describe('buildIssueCheck', () => {
+  it('returns the result shape the panel needs, with the text for the fix button', async () => {
+    const svc = { check: vi.fn(async () => ({ status: 'FIX', summary: 'FIX: 1 claim', findings: [{ verdict: 'NEEDS_QUALIFIER', status: 'FIX', claimKey: 'CLM-2', text: 'x', why: 'y', suggestedText: 'z', start: 0, end: 1, confidence: 'high' }] })) };
+    const r = await buildIssueCheck({ key: 'A-1', fields: { summary: 'Hello', description: 'World' } }, svc);
+    expect(svc.check).toHaveBeenCalledWith({ text: 'Hello\nWorld' });
+    expect(r).toEqual({
+      issueKey: 'A-1', status: 'FIX', summary: 'FIX: 1 claim', text: 'Hello\nWorld', gateWouldBlock: false,
+      findings: [{ verdict: 'NEEDS_QUALIFIER', status: 'FIX', claimKey: 'CLM-2', text: 'x', why: 'y', suggestedText: 'z' }],
+    });
+  });
+
+  it('says the gate would block only for BLOCKED', async () => {
+    for (const [status, block] of [['PASS', false], ['FIX', false], ['BLOCKED', true]]) {
+      const r = await buildIssueCheck({ key: 'A-1', fields: { summary: 's' } }, { check: async () => ({ status, summary: status, findings: [] }) });
+      expect(r.gateWouldBlock).toBe(block);
+    }
+  });
+});
+
+describe('checkIssue resolver', () => {
+  it('checks the open issue against the register', async () => {
+    const r = await call('checkIssue', {}, { issue: { key: 'MKT-1' } });
+    expect(r.issueKey).toBe('MKT-1');
+    expect(r.status).toBe('BLOCKED');
+    expect(r.gateWouldBlock).toBe(true);
+    expect(r.findings.some((f) => f.status === 'BLOCKED' && f.claimKey)).toBe(true);
+    expect(r.text).toContain('SOC 2');
+  });
+
+  it('passes copy with no claims', async () => {
+    const r = await call('checkIssue', {}, { issue: { key: 'MKT-2' } });
+    expect(r.status).toBe('PASS');
+    expect(r.gateWouldBlock).toBe(false);
+  });
+
+  it('the fixed copy from the same text no longer blocks', async () => {
+    const r = await call('checkIssue', {}, { issue: { key: 'MKT-1' } });
+    const fixed = await call('fix', { text: r.text });
+    expect(fixed.statusBefore).toBe('BLOCKED');
+    expect(fixed.statusAfter).not.toBe('BLOCKED');
+  });
+
+  it('asks for an issue when there is no issue context', async () => {
+    expect((await call('checkIssue', {}, {})).error).toMatch(/Open an issue/);
+  });
+});
+
+describe('workflow gate', () => {
+  it('names the blocked claim keys and points to the panel', () => {
+    const msg = gateErrorMessage([
+      { verdict: 'STALE', status: 'BLOCKED', claimKey: 'CLM-1' },
+      { verdict: 'PROHIBITED', status: 'BLOCKED', claimKey: 'CLM-1' },
+      { verdict: 'EXPIRED', status: 'BLOCKED', claimKey: 'CLM-14' },
+      { verdict: 'UNREGISTERED', status: 'BLOCKED', claimKey: null },
+      { verdict: 'NEEDS_QUALIFIER', status: 'FIX', claimKey: 'CLM-2' },
+    ]);
+    expect(msg).toContain('CLM-1 (STALE), CLM-14 (EXPIRED), 1 unregistered claim');
+    expect(msg).not.toContain('CLM-2');
+    expect(msg).toContain('"Claims check" panel');
+    expect(msg).not.toMatch(/[–—]/);
+  });
+
+  it('still reads well with no keyed findings', () => {
+    expect(gateErrorMessage([])).toMatch(/cannot be published\. Open the "Claims check" panel/);
+  });
+
+  it('blocks the transition with that message, and passes clean copy', async () => {
+    const blocked = await publishGate({ issue: { key: 'MKT-1' } });
+    expect(blocked.result).toBe(false);
+    expect(blocked.errorMessage).toMatch(/CLM-\d+/);
+    expect(blocked.errorMessage).toContain('Claims check');
+    expect(await publishGate({ issue: { key: 'MKT-2' } })).toEqual({ result: true });
+  });
+
+  it('fails open when the issue cannot be read', async () => {
+    expect(await publishGate({ issue: { key: 'NOPE-1' } })).toEqual({ result: true });
+    expect(await publishGate({})).toEqual({ result: true });
+  });
+});
