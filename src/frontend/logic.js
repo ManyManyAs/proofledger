@@ -98,7 +98,7 @@ export function kpis(ov) {
   return [
     { key: 'approved', label: 'Approved', value: c.approved || 0, hint: 'ready to reuse', tone: 'success' },
     { key: 'attention', label: 'Stale or expired', value: attention, hint: attention ? 'do not publish these' : 'nothing to fix', tone: attention ? 'danger' : 'neutral' },
-    { key: 'pending', label: 'Waiting approval', value: c.pending || 0, hint: c.pending ? 'needs a second person' : 'queue is clear', tone: c.pending ? 'information' : 'neutral' },
+    { key: 'pending', label: 'Waiting for approval', value: c.pending || 0, hint: c.pending ? 'needs a second person' : 'queue is clear', tone: c.pending ? 'information' : 'neutral' },
     recalls,
   ];
 }
@@ -210,6 +210,17 @@ export function globalPageUrl(localId) {
   return m ? `/jira/apps/${m[1]}/${m[2]}` : null;
 }
 
+// One line under the "Find unrecorded copies" button: what was searched and what came back.
+export function blastRadiusSummary(data) {
+  if (!data) return '';
+  const searched = (data.phrases || []).map((p) => `"${p}"`).join(', ');
+  const n = (data.results || []).length;
+  const un = data.unrecordedCount !== undefined ? data.unrecordedCount : (data.results || []).filter((r) => !r.recorded).length;
+  if (!searched) return 'This claim has no wording to search for.';
+  if (!n) return `No other pages or issues contain ${searched}.`;
+  return `${n} place(s) contain ${searched}; ${un} not recorded as a publication.`;
+}
+
 export function issuePath(key) { return key ? `/browse/${encodeURIComponent(key)}` : null; }
 
 export function isoFromDate(d) {
@@ -313,7 +324,7 @@ export function simulateMessage(res) {
   const rows = Array.isArray(r.result) ? r.result : [].concat((r.result && r.result.items) || []);
   const stale = rows.filter((x) => x && x.changed).map((x) => x.claimKey).filter(Boolean);
   const quote = r.removedQuote ? `Removed "${String(r.removedQuote).slice(0, 90)}" from the evidence page.` : 'Edited the evidence page.';
-  const tail = stale.length ? ` ${stale.join(', ')} ${stale.length === 1 ? 'is' : 'are'} now stale and recall tasks are open.` : ' Open the Recall tab to see the cascade.';
+  const tail = stale.length ? ` ${stale.join(', ')} ${stale.length === 1 ? 'is' : 'are'} now stale and recall tasks are open.` : ' Open the Recall tab to see what needs to be recalled.';
   return quote + tail;
 }
 

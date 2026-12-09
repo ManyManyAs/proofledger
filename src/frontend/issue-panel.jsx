@@ -76,7 +76,7 @@ function ClaimsCheck() {
   return (
     <Stack space="space.150">
       <SectionMessage appearance={RESULT_APPEARANCE[data.status] || 'information'} title={data.status}>
-        <Text>{data.summary}</Text>
+        <Text>{String(data.summary || '').replace(/^(PASS|FIX|BLOCKED):\s*/, '').replace(/_/g, ' ')}</Text>
         {data.gateWouldBlock ? <Text>If this workflow uses the ProofLedger claims gate, the publish transition will be blocked until these claims are fixed.</Text> : null}
       </SectionMessage>
       {!data.findings.length ? <Text>No objective claims found in the summary or description.</Text> : null}

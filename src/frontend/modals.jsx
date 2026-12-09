@@ -6,7 +6,7 @@ import {
 } from '@forge/react';
 import { STATUS_APPEARANCE, CHANNELS, card, fmtDate, fmtTime, useMutation, Who } from './shared';
 import {
-  CATEGORIES, CLAIM_GONE, approvalBlock, approverDisplay, claimControls, claimMissing, errorText, isFutureDate, isoFromDate, prettyCategory, proposalPayload, requesterName,
+  CATEGORIES, CLAIM_GONE, approvalBlock, eventLabel, approverDisplay, claimControls, claimMissing, errorText, isFutureDate, isoFromDate, prettyCategory, proposalPayload, requesterName,
   todayPlus, validateProposal,
 } from './logic';
 
@@ -163,7 +163,7 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
         <Heading size="xsmall">History</Heading>
         {history.length ? history.map((e, i) => (
           <Inline key={i} space="space.050" alignBlock="center" shouldWrap>
-            <Text size="small">{fmtTime(e.at)} | {e.type} |</Text><Who id={e.actor} name={e.actorName} /><Text size="small">{e.detail}</Text>
+            <Text size="small">{fmtTime(e.at)}: {eventLabel(e.type)}</Text><Who id={e.actor} name={e.actorName} /><Text size="small">{e.detail}</Text>
           </Inline>
         )) : <Text size="small">No events yet.</Text>}
         {ctl.showExpiry ? (

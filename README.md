@@ -13,11 +13,11 @@ You need a Jira + Confluence site where you are an admin. Each step lists what y
 2. **Set up the demo.** In Jira open **Apps > ProofLedger** and click **Set up the Lumora Pay demo**. In the **Getting started** checklist, pick a Jira project for recall tasks.
    *Expected:* a register of 26 claims for the fictional company Lumora Pay, a Confluence page "Lumora Pay: Security & Compliance Facts" that the claims are pinned to, one sample publication (the Security page), a Jira task "Launch page copy: Lumora Pay Wallets" in your recall project holding the same launch copy, and all three checklist items ticked.
 3. **Overview.** Open the **Overview** tab.
-   *Expected:* tiles for approved, stale or expired, waiting approval and open recalls, a status donut, claims by category, and claims expiring soon.
+   *Expected:* tiles for approved, stale or expired, waiting for approval and open recalls, a status donut, claims by category, and claims expiring soon.
 4. **Check copy.** Open **Check**. The sample Lumora Pay launch copy is already in the box. Click **Check copy**.
    *Expected:* **BLOCKED**, with 2 PROHIBITED ("best payments platform", "SOC 2 certified"), 1 NUMBER MISMATCH ("3x faster" against the approved "up to 40% faster") and 1 STALE (real-time FX hedging). Click **Fix with approved wording**: the fixed copy uses the approved wording and drops the stale claim, and its status is PASS.
 5. **Approvals and the two-person rule.** Open **Approvals**, open **CLM-26** (requested by Marcus Lee), check the evidence and approve it.
-   *Expected:* CLM-26 becomes approved and the Audit tab records who approved which wording on which evidence. Now click **Propose claim** in Register, send your own claim for approval, open it from Approvals.
+   *Expected:* CLM-26 becomes approved and the Audit tab records who approved which wording on which evidence. Now click **Propose claim** in Register, enter any wording and an evidence link (any https:// URL), and click Propose. The claim opens, and the two-person rule stops you approving your own proposal.
    *Expected:* approving is blocked: "Two-person rule: someone else must approve this claim."
 6. **Simulate evidence change.** Back on **Overview**, click **Simulate evidence change**. This removes a pinned sentence from the evidence page and runs the cascade at once.
    *Expected:* CLM-1 ("Lumora Pay has a SOC 2 Type II report") turns **STALE** and a recall task opens in your recall project, listing the Security page publication. The ProofLedger byline on the evidence page shows CLM-1 as stale. Optional: on any Confluence page insert the **ProofLedger claim** macro with key CLM-1 before you simulate; after the simulation, reload the page and the macro turns red with the reason.
@@ -58,7 +58,7 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 | **Workflow gate** | A Jira workflow validator blocks a transition (for example "Ready to publish") when the issue summary or description contains BLOCKED claims. |
 | **Claims check issue panel** | Checks the issue summary and description, shows the verdicts and fixed copy, and warns before the publish gate blocks the transition. |
 | **Confluence byline** | Every page shows its claims status, or "Evidence for N claims" on evidence pages. |
-| **Approved claim macro** | Embeds an approved claim in a Confluence page. It turns red when the claim goes stale or expires. |
+| **ProofLedger claim macro** | Embeds an approved claim in a Confluence page. It turns red when the claim goes stale or expires. |
 | **Rovo agent** | *Claims Counsel* writes from the claims kit, checks copy in Jira and Confluence chats, explains each finding, proposes compliant wording and records publications. |
 | **MCP server** | 9 tools exposed through Forge `rovo:mcp`, usable from any MCP client via `https://mcp.atlassian.com/forge/<appId>` with OAuth 2.1. |
 

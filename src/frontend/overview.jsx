@@ -90,7 +90,7 @@ export function OverviewTab({ call, claims, onOpen, refreshKey, reload, goTo }) 
         <Box xcss={panel}>
           <Stack space="space.150">
             <Inline space="space.100" alignBlock="center" spread="space-between">
-              <Heading size="small">Latest cascade</Heading>
+              <Heading size="small">Latest stale claim</Heading>
               {latest ? <Lozenge appearance={STATUS_APPEARANCE[latest.status] || 'removed'} isBold>{latest.status}</Lozenge> : null}
             </Inline>
             {latest ? (
@@ -177,7 +177,7 @@ export function GettingStarted({ call, claims, settings, onSettings, reload }) {
             </Box>
           </Inline>
         ) : null}
-        {allDone ? <Text>Try it: open Check, paste copy, then press Simulate evidence change on the Overview and watch the recall appear.</Text> : null}
+        {allDone ? <Text>Try it: open Check and press Check copy on the sample launch copy. Then press Simulate evidence change on the Overview: CLM-1 goes stale and a recall task opens in your project.</Text> : null}
         <Inline space="space.100" shouldWrap>
           {page && page.url ? <Button onClick={() => openPath(page.url, 'the evidence page')}>Open evidence page</Button> : null}
           <Button appearance="subtle" isDisabled={busy} onClick={() => save({ onboardingDismissed: true })}>Hide this</Button>

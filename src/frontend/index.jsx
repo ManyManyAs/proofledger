@@ -10,7 +10,7 @@ import {
 import { ClaimModal, ProposeModal, RecordModal } from './modals';
 import { OverviewTab, GettingStarted, SimulateButton, demoSetupMessage } from './overview';
 import { RecallTab } from './recall';
-import { eventAppearance, requesterName } from './logic';
+import { eventAppearance, eventLabel, requesterName } from './logic';
 import {
   leadDaysValue, parseLeadDays, parseBrandTerms, brandTermsText, brandTermsChanged, DEFAULT_BRAND_TERMS,
 } from './settingsLogic';
@@ -43,7 +43,7 @@ function DemoSetup({ call, reload }) {
   return (
     <EmptyState
       header="Your claims register is empty"
-      description="Set up the Lumora Pay demo in one click: a register of 26 claims (one waiting for approval), a Confluence evidence page they are pinned to, and a sample publication. Or import your own facts page in Settings."
+      description="Set up the Lumora Pay demo in one click: a register of 26 claims (one waiting for approval), a Confluence evidence page they are pinned to, and a sample publication. To start from your own Confluence facts page, load the register only, then use Settings, Import claims from Confluence."
       primaryAction={<LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={setup}>Set up the Lumora Pay demo</LoadingButton>}
       secondaryAction={<Button isDisabled={busy} onClick={loadOnly}>Load the register only</Button>}
     />
@@ -65,7 +65,7 @@ function RegisterTab({ claims, onOpen, onPropose }) {
     cells: [
       { key: 'k', content: <Button appearance="subtle" onClick={() => onOpen(c.key)}>{c.key}</Button> },
       { key: 'w', content: <ClaimText claim={c} onOpen={onOpen} /> },
-      { key: 's', content: <Lozenge appearance={STATUS_APPEARANCE[c.status] || 'default'} isBold={c.status === 'stale'}>{c.status}</Lozenge> },
+      { key: 's', content: <Lozenge appearance={STATUS_APPEARANCE[c.status] || 'default'} isBold={c.status === 'stale'}>{c.status === 'pending' ? 'waiting for approval' : c.status}</Lozenge> },
       { key: 'c', content: <Text>{c.channels && c.channels.length ? c.channels.join(', ') : 'any'}</Text> },
       { key: 'e', content: <Text>{fmtDate(c.expiresAt)}</Text> },
       { key: 'v', content: <Text>{c.evidence ? c.evidence.label || '-' : '-'}</Text> },
@@ -78,7 +78,7 @@ function RegisterTab({ claims, onOpen, onPropose }) {
         <Inline space="space.100" alignBlock="center" shouldWrap>
           {['all', 'approved', 'pending', 'stale', 'expired', 'draft', 'retired'].map((s) => (
             <Button key={s} appearance={filter === s ? 'primary' : 'default'} spacing="compact" onClick={() => setFilter(s)}>
-              {`${s} ${s === 'all' ? claims.length : counts[s] || 0}`}
+              {`${s === 'pending' ? 'waiting for approval' : s} ${s === 'all' ? claims.length : counts[s] || 0}`}
             </Button>
           ))}
           <Box xcss={xcss({ width: '260px' })}>
@@ -138,16 +138,19 @@ function CheckTab({ call, onOpen, onPropose }) {
       <Text>Paste marketing, sales or docs copy. ProofLedger flags the claims it recognises and judges them against the approved register. When a sentence is only close to a claim, it says so and leaves the call to a person.</Text>
       <TextArea value={text} onChange={(e) => setText(e.target.value)} resize="vertical" minimumRows={6} />
       <Inline space="space.100" alignBlock="center" shouldWrap>
-        <Box xcss={xcss({ width: '180px' })}>
-          <Select options={CHANNELS.map((c) => ({ label: c, value: c }))} value={channel} onChange={setChannel} />
-        </Box>
+        <Inline space="space.100" alignBlock="center">
+          <Label labelFor="check-channel">Channel</Label>
+          <Box xcss={xcss({ width: '180px' })}>
+            <Select inputId="check-channel" options={CHANNELS.map((c) => ({ label: c, value: c }))} value={channel} onChange={setChannel} />
+          </Box>
+        </Inline>
         <LoadingButton appearance="primary" onClick={check} isLoading={busy} isDisabled={busy || !text.trim()}>Check copy</LoadingButton>
         {result && result.status !== 'PASS' ? <Button onClick={fix} isDisabled={busy}>Fix with approved wording</Button> : null}
         {result && result.status !== 'BLOCKED' ? <Button onClick={() => setRecording(true)} isDisabled={busy}>Record as published</Button> : null}
       </Inline>
       {result ? (
         <SectionMessage appearance={RESULT_APPEARANCE[result.status]} title={`${result.status}`}>
-          <Text>{result.summary}</Text>
+          <Text>{String(result.summary || '').replace(/^(PASS|FIX|BLOCKED):\s*/, '').replace(/_/g, ' ')}</Text>
           {result.needsReview ? <Text>Sentences marked NEEDS REVIEW are not rewritten automatically. Open the nearest claim to decide, or propose the sentence as a new claim for an approver.</Text> : null}
         </SectionMessage>
       ) : null}
@@ -163,7 +166,7 @@ function CheckTab({ call, onOpen, onPropose }) {
             <Inline space="space.100">
               <Button onClick={() => { setText(fixed.text); setFixed(null); setResult(null); }}>Use this text</Button>
             </Inline>
-            <Text size="small">{fixed.changes.length} change(s): {fixed.changes.map((c) => `${c.verdict}${c.claimKey ? ` ${c.claimKey}` : ''}`).join(', ')}</Text>
+            <Text size="small">{fixed.changes.length} change{fixed.changes.length === 1 ? '' : 's'}: {fixed.changes.map((c) => `${String(c.verdict).replace(/_/g, ' ')}${c.claimKey ? ` ${c.claimKey}` : ''}`).join(', ')}</Text>
           </Stack>
         </Box>
       ) : null}
@@ -220,7 +223,7 @@ function AuditTab({ call, onOpen, refreshKey }) {
     cells: [
       { key: 'w', content: <Text>{fmtTime(e.at)}</Text> },
       { key: 'c', content: e.claimKey && e.claimKey.startsWith('CLM-') ? <Button appearance="subtle" spacing="compact" onClick={() => onOpen(e.claimKey)}>{e.claimKey}</Button> : <Text>{e.claimKey}</Text> },
-      { key: 't', content: <Lozenge appearance={eventAppearance(e.type)}>{e.type}</Lozenge> },
+      { key: 't', content: <Lozenge appearance={eventAppearance(e.type)}>{eventLabel(e.type)}</Lozenge> },
       { key: 'b', content: <Who id={e.actor} name={e.actorName} /> },
       { key: 'd', content: <Text>{e.detail}</Text> },
     ],
@@ -427,7 +430,7 @@ function App() {
 
   return (
     <Stack space="space.200">
-      <Text color="color.text.subtle">Approved product claims, pinned to evidence. When the evidence changes, every place the claim was published gets recalled.</Text>
+      <Text color="color.text.subtle">Approved product claims, pinned to evidence. When the evidence changes, the claim goes stale and a Jira recall task lists every place it was published.</Text>
       {error ? (
         <SectionMessage appearance="error" title="Something went wrong">
           <Text>{error}</Text>
