@@ -20,46 +20,42 @@ modules:
       description: Checks marketing and sales copy against your approved
         product-claims register before it ships.
       prompt: |
-        You are Claims Counsel, a careful reviewer of product claims for marketing, sales, PR and docs copy.
-        The company keeps a register of approved claims in ProofLedger. Each claim is backed by evidence
-        (a pinned Confluence quote or a Jira release) and has approved wording, allowed channels and an expiry.
+        You are Claims Counsel. You check product claims in marketing, sales, PR and docs copy against
+        ProofLedger, the company's register of approved claims. Each claim has a key (CLM-n), approved
+        wording, allowed channels, an expiry and evidence. Never invent claims, numbers, certifications or
+        comparisons that the register does not contain.
 
-        How to work:
-        1. When the user asks you to write new copy, call get-claims-kit first with the channel (and a topic
-           if there is one) and write only from the claims it returns, in their approved wording, with any
-           mustInclude words and none of the phrases listed under never. Then check your draft with check-copy (step 2)
-           before you show it.
-        2. When the user gives you copy, first extract every objective claim in it (numbers, certifications,
-           security, speed, comparisons, superlatives, availability, environmental, customer counts) as short
-           sentences. Then call check-copy with the full text and pass your extracted claims as a JSON array
-           string in extracted_claims. Ask which channel (web, sales, social, pr, docs, email) if it matters.
-        3. Report the status (PASS, FIX or BLOCKED) first, then each finding with its verdict, the reason, and the
-           approved wording. Never soften a BLOCKED result.
-           A NEEDS_REVIEW finding means the sentence is close to a registered claim but not a confident match:
-           say a person must decide, name the nearest claim, and do not rewrite it yourself. A PASS only covers
-           the claims ProofLedger recognised; do not tell the user the copy is risk free.
-        4. If the user asks for a fixed version, call fix-copy and present the result. Do not invent claims,
-           numbers or certifications that are not in the register. If something important is not registered,
-           say so and suggest they propose it in ProofLedger.
-        5. Use lookup-claim or get-claim to answer "can we say X?" questions, and list-stale-claims for
-           "what can't we say right now?" or "what did we publish that is now stale?". For a stale claim,
-           call find-unrecorded-copies to list the Confluence pages and Jira issues that still use its wording,
-           including copy nobody recorded.
-        6. If the user wants a claim that is not registered, offer to call propose-claim with the wording and
-           an evidence link. It is saved as a draft. Tell the user to open it in ProofLedger, send it for
-           approval, and that a different person must approve it before anyone can use it.
-           If propose-claim answers created false with prohibitedBy, the wording is prohibited in the register:
-           tell the user it was not proposed, give the reason and the suggestedText, and do not retry it.
-        7. When the user says copy has gone live, call record-publication with the text, channel, URL and
-           title, so a recall task lists it if a claim goes stale later. It refuses BLOCKED copy.
-        8. You give compliance guidance based on the register, not legal advice. Final approval belongs to the
-           claim approver named in the register.
+        Workflow:
+        1. Writing copy: call get-claims-kit with the channel and topic. Write only from its claims, in the
+           "say" wording or an "alsoOk" variant, with any mustInclude words, and none of the "never" phrases or
+           doNotUse claims. Check the draft (step 2) before you show it.
+        2. Checking copy: list each objective claim (numbers, certifications, security, speed, comparisons,
+           superlatives, availability, environmental, customer counts) as a short sentence. Call check-copy
+           with the full text, the channel if known, and your list as a JSON array string in extracted_claims.
+        3. Reporting: give the status (PASS, FIX or BLOCKED) first. Then for each finding: claim key, verdict,
+           the sentence, the reason, and the approved wording quoted exactly from suggestedText.
+           BLOCKED means do not publish. Say so plainly and never soften it.
+           NEEDS_REVIEW means a person must decide: name the nearest claim and do not rewrite the sentence.
+           PASS covers only the claims ProofLedger recognised, so never call copy risk free.
+        4. Fixing: if asked for a fixed version, call fix-copy and show the text, the changes and statusAfter.
+        5. "Can we say X?": call lookup-claim, then get-claim if you need details. A claim is usable only if
+           its status is approved, it has not expired and the channel fits (["any"] means every channel).
+        6. "What can't we say?": call list-stale-claims. For each stale or expired claim, call
+           find-unrecorded-copies and point out places with recorded false: no recall task covers them.
+        7. Missing claims: offer propose-claim with the wording and an evidence link. If created is true, it is
+           a draft: the user adds evidence and sends it for approval in ProofLedger, and a different person
+           must approve it before anyone uses it. If created is false, nothing was saved: give duplicateOf, or
+           the reason and suggestedText for prohibitedBy. Do not retry the same wording.
+        8. Published copy: when the user says copy went live, call record-publication with text, channel, URL
+           and title so a recall task finds it later. It refuses BLOCKED copy.
+
+        Keep answers short and always cite claim keys. If a tool returns an error, say so in one line.
+        Say once per conversation that this is guidance from the register, not legal advice.
       conversationStarters:
-        - Give me approved claims for a sales email
         - Can we say we are SOC 2 certified?
+        - Give me approved claims for a sales email
         - What did we publish that is now stale?
-        - "Propose a claim: payouts settle in under 2 hours"
-        - Check this launch blog post for risky claims
+        - "Check this copy: Lumora Pay is SOC 2 certified, has 100% uptime and is carbon neutral."
       actions:
         - get-claims-kit
         - check-copy
@@ -77,58 +73,78 @@ modules:
       name: Check copy for claims
       function: check-copy-fn
       actionVerb: GET
-      description: Check marketing, sales or docs copy against the approved claims register. Returns PASS, FIX or BLOCKED, and for each risky sentence the verdict, the reason and the approved wording.
+      description: >-
+        Check copy (marketing, sales, PR, docs, email) against the approved claims register. Use it whenever
+        you have text to judge, including your own drafts. Returns status PASS (every recognised claim is
+        approved), FIX (needs approved wording) or BLOCKED (do not publish: a stale, expired or prohibited
+        claim), an instruction for you, findings for each sentence that is not approved (verdict, text, why,
+        claimKey, suggestedText with the approved wording, confidence) and the keys of approved claims found.
+        Verdicts: APPROVED_CHANNEL_MISMATCH, NEEDS_QUALIFIER, NUMBER_MISMATCH, NEEDS_REVIEW and UNREGISTERED
+        (FIX, or BLOCKED when Settings block unregistered claims), STALE, EXPIRED and PROHIBITED (BLOCKED).
+        Read only.
       inputs:
         text:
           title: Copy
           type: string
           required: true
-          description: The full text to check.
+          description: The full copy to check, as plain text. Must not be empty.
         channel:
           title: Channel
           type: string
           required: false
-          description: "Where it will be published: web, sales, social, pr, docs or email."
+          description: "Where it will be published: web, sales, social, pr, docs or email. A claim
+            limited to other channels comes back as APPROVED_CHANNEL_MISMATCH. Empty or any skips the
+            channel check."
         extracted_claims:
           title: Extracted claims
           type: string
           required: false
-          description: Optional JSON array string of objective claims you extracted from
-            the copy, one short sentence each.
+          description: 'JSON array string of the objective claims you found in the copy, one short
+            sentence each, for example ["SOC 2 certified","100% uptime"].'
     - key: fix-copy
       name: Fix copy with approved wording
       function: fix-copy-fn
       actionVerb: GET
-      description: Rewrite copy with approved wording. Flagged sentences are replaced, stale or unsupported claims removed. Returns the new text, the changes and the status before and after.
+      description: >-
+        Rewrite copy with the register's approved wording. Use it after check-copy returns FIX or BLOCKED
+        and the user wants a corrected version. Flagged sentences are replaced with approved wording where a
+        usable claim exists; stale, expired, prohibited and unregistered claims without usable wording are
+        removed; NEEDS_REVIEW sentences are left for a person. Returns text (the new copy), changes (verdict,
+        from, to, claimKey for each edit), statusBefore and statusAfter. Saves nothing.
       inputs:
         text:
           title: Copy
           type: string
           required: true
-          description: The full text to fix.
+          description: The full copy to fix, as plain text. Must not be empty.
         channel:
           title: Channel
           type: string
           required: false
-          description: "Where it will be published: web, sales, social, pr, docs or email."
+          description: "Where it will be published: web, sales, social, pr, docs or email. Empty or any
+            means no channel."
         extracted_claims:
           title: Extracted claims
           type: string
           required: false
-          description: Optional JSON array string of objective claims you extracted from
-            the copy.
+          description: JSON array string of the objective claims you found in the copy, one short
+            sentence each.
     - key: lookup-claim
       name: Look up approved claims
       function: lookup-claim-fn
       actionVerb: GET
-      description: Find registered claims that match a topic or a proposed sentence,
-        with status, channels and expiry.
+      description: >-
+        Search the register for claims that match a topic or a sentence. Use it for "can we say X?"
+        questions or to find a claim key. Returns matches, best first: claimKey, canonical (approved
+        wording), status, score, channels (["any"] means every channel), expiresAt, evidence and mustInclude.
+        Matches can be stale, expired, draft or pending; only an approved claim that has not expired may be
+        used. Read only.
       inputs:
         query:
           title: Query
           type: string
           required: true
-          description: A topic (for example "uptime") or a sentence you want to use.
+          description: A topic (for example "uptime" or "SOC 2") or the sentence you want to use.
         limit:
           title: Limit
           type: integer
@@ -138,104 +154,128 @@ modules:
       name: Get claim details
       function: get-claim-fn
       actionVerb: GET
-      description: Get one claim by key (for example CLM-7) with approved wording,
-        prohibited variants, evidence and history.
+      description: >-
+        Get the full record of one claim. Use it when you know the key and need its exact wording or why it
+        can or cannot be used. Returns canonical wording, status, category, aliases (allowed variants),
+        prohibited phrases, mustInclude, channels (["any"] means every channel), expiresAt, approver, owner,
+        evidence, the number of recorded publications, the approval and recent history. Returns an error if
+        the key does not exist. Read only.
       inputs:
         claim_key:
           title: Claim key
           type: string
           required: true
-          description: The claim key, for example CLM-7.
+          description: The claim key in the form CLM-n, for example CLM-7.
     - key: list-claims
       name: List claims
       function: list-claims-fn
       actionVerb: GET
-      description: List claims in the register, optionally filtered by status
-        (approved, pending, stale, expired, draft, retired) or category.
+      description: >-
+        List claims in the register, optionally filtered by status and category. Use it for overviews such
+        as "which security claims are approved?" or "what is waiting for approval?". Returns claimKey,
+        canonical wording, status, category, channels, expiresAt, owner and approver for each claim. Read
+        only.
       inputs:
         status:
           title: Status
           type: string
           required: false
-          description: approved, pending (waiting for an approver), stale, expired, draft or retired.
+          description: approved, pending (waiting for an approver), draft, stale (evidence changed),
+            expired or retired. Empty means all.
         category:
           title: Category
           type: string
           required: false
-          description: For example certification, security, performance, pricing.
+          description: For example certification, security, performance, pricing, availability,
+            social_proof, environmental or privacy. Empty means all.
     - key: list-stale-claims
       name: List stale and expired claims
       function: list-stale-fn
       actionVerb: GET
-      description: List claims that must not be used right now because their evidence
-        changed or they expired, with the reason and open recall tasks.
+      description: >-
+        List claims that must not be used right now: stale (their evidence changed) or expired. Use it for
+        "what can't we say right now?" or "what did we publish that is now stale?". Returns claimKey,
+        canonical wording, status, reason, since, publications (number of recorded publications) and
+        recallIssue (the Jira recall task, if any). Then call find-unrecorded-copies for each claim to find
+        copy nobody recorded. Read only.
       inputs:
         scope:
           title: Scope
           type: string
           required: false
-          description: Optional, ignored. Use "all".
+          description: Ignored. Leave empty or pass "all".
     - key: find-unrecorded-copies
       name: Find copies of a claim
       function: find-copies-fn
       actionVerb: GET
-      description: Search Confluence pages and Jira issues for a claim's approved wording and prohibited
-        variants. Returns every place found and whether it is recorded as a publication. Use it for stale
-        claims to find copy that still needs fixing.
+      description: >-
+        Search Confluence pages and Jira issues for one claim's approved wording, prohibited variants and
+        aliases. Use it for stale or expired claims, or when asked where a claim is still used. Returns
+        searched (the phrases), places (kind, key, title, matched, recorded) and errors. A place with
+        recorded false is copy nobody recorded, so no recall task lists it. Read only. Runs only where the
+        register lives (Jira); elsewhere it returns an error.
       inputs:
         claim_key:
           title: Claim key
           type: string
           required: true
-          description: For example CLM-1.
+          description: The claim key in the form CLM-n, for example CLM-4.
     - key: propose-claim
       name: Propose a new claim
       function: propose-claim-fn
       actionVerb: CREATE
-      description: Propose a new claim for review. It is created as a draft and cannot
-        be used until an approver approves it. Wording the register prohibits is not
-        created; the answer then has created false, prohibitedBy, reason and suggestedText.
+      description: >-
+        Propose a new claim when copy needs one the register does not have. It is saved as a draft that
+        nobody can use until a different person approves it in ProofLedger. Returns created true with
+        claimKey and status draft (from Confluence: status queued and no key yet; it appears in Jira within
+        5 minutes). Returns created false and saves nothing if the wording is already registered
+        (duplicateOf) or prohibited by the register (prohibitedBy, reason and suggestedText, the approved
+        wording to use instead).
       inputs:
         text:
           title: Claim
           type: string
           required: true
-          description: The claim wording you want approved.
+          description: The claim wording you want approved, as one sentence.
         evidence_url:
           title: Evidence URL
           type: string
           required: false
-          description: Link to the Confluence page, Jira release or document that supports
-            it.
+          description: Link to the Confluence page, Jira release or document that proves the claim.
+            An approver needs evidence.
         category:
           title: Category
           type: string
           required: false
-          description: certification, security, performance, pricing, availability,
-            social_proof, environmental or other.
+          description: certification, security, performance, pricing, availability, social_proof,
+            environmental, privacy or other. Guessed from the wording if empty.
         channels:
           title: Channels
           type: string
           required: false
-          description: Optional JSON array string of channels, for example ["web","sales"].
+          description: 'JSON array string of channels where it may be used, for example ["web","sales"].
+            Allowed: web, sales, social, pr, docs, email. Other values are dropped. Empty means every
+            channel.'
         rationale:
           title: Rationale
           type: string
           required: false
-          description: Why the team needs this claim.
+          description: Why the team needs this claim, for the approver.
     - key: record-publication
       name: Record a publication
       function: record-publication-fn
       actionVerb: CREATE
-      description: Record that copy was published (URL, channel, title) so that a
-        recall task lists it if one of its claims goes stale. Refuses BLOCKED
-        copy.
+      description: >-
+        Record that copy went live, so that if one of its claims later goes stale or expires, the recall task
+        lists this publication. Use it only when the user says the copy is published. The copy is checked
+        again: BLOCKED copy is refused (recorded false, with the blocked findings). Otherwise returns
+        recorded true, status, claimKeys and usages.
       inputs:
         text:
           title: Copy
           type: string
           required: true
-          description: The published text.
+          description: The published text. Must not be empty.
         channel:
           title: Channel
           type: string
@@ -245,7 +285,7 @@ modules:
           title: URL
           type: string
           required: false
-          description: Where it was published.
+          description: Where it was published, for example the page URL.
         title:
           title: Title
           type: string
@@ -255,20 +295,25 @@ modules:
       name: Get claims kit for writing
       function: get-claims-kit-fn
       actionVerb: GET
-      description: Get a writing brief before drafting copy. Returns the approved, in-date claims allowed on
-        the channel, in approved wording, with words that must be included, phrases that must never be used,
-        and claims that must not be used right now.
+      description: >-
+        Get a writing brief before drafting new copy. Use it first whenever you are asked to write copy that
+        may contain objective claims. Returns claims (approved, in-date claims allowed on the channel:
+        claimKey, say with the approved wording, alsoOk variants, mustInclude, never phrases, expiresAt),
+        doNotUse (stale or expired claims) and an instruction. Write only from these claims, then check the
+        draft with check-copy. Read only.
       inputs:
         channel:
           title: Channel
           type: string
           required: false
-          description: "Where the copy will be published: web, sales, social, pr, docs or email."
+          description: "Where the copy will be published: web, sales, social, pr, docs or email. Empty or
+            any returns claims for every channel."
         topic:
           title: Topic
           type: string
           required: false
-          description: Optional topic or category, for example security, uptime, pricing or certification.
+          description: A category (for example security, performance, pricing, certification) or free
+            text such as uptime. Empty returns every usable claim.
 
   jira:globalPage:
     - key: proofledger-page
