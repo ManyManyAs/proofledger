@@ -10,8 +10,8 @@
 //   evidence: { url, label, pageId, version, quote, staleReason }, approver, owner, category
 // }
 
-import { normalize, tokens, containment, trigramSimilarity, containsNormalized, splitSentences, extractNumbers, unitsCompatible, baseValue, lowerIsBetter, unitDim } from './normalize.js';
-import { findRiskTerms, entitiesIn } from './lexicon.js';
+import { normalize, tokens, containment, trigramSimilarity, containsNormalized, splitSentences, extractNumbers, unitsCompatible, baseValue, lowerIsBetter, unitDim, maskUrls } from './normalize.js';
+import { findRiskTerms, entitiesIn, guidanceFor } from './lexicon.js';
 
 export const VERDICTS = {
   APPROVED: { severity: 0, status: 'PASS' },
@@ -251,20 +251,20 @@ function judgeAgainstClaim(seg, claim, ctx) {
   }
   if (claim.status === 'expired' || claim.status === 'retired' || isExpired(claim, now)) {
     return buildFinding({ ...seg, verdict: 'EXPIRED' }, claim, {
-      why: `${claim.key} ${claim.status === 'retired' ? 'was retired' : `expired${claim.expiresAt ? ` on ${claim.expiresAt.slice(0, 10)}` : ''}`}.`,
+      why: `${claim.key} ${claim.status === 'retired' ? 'was retired' : `expired${claim.expiresAt ? ` on ${claim.expiresAt.slice(0, 10)}` : ''}`}, so it can no longer be published. ${claim.status === 'retired' ? 'Remove the sentence or use a current claim.' : 'Refresh the evidence and get it re-approved, or remove the sentence.'}`,
       suggestedText: null,
     });
   }
   if (claim.status === 'draft' || claim.status === 'pending') {
     return buildFinding({ ...seg, verdict: 'UNREGISTERED' }, claim, {
-      why: `${claim.key} is ${claim.status === 'pending' ? 'waiting for approval' : 'still a draft'} and has not been approved.`,
+      why: `${claim.key} is ${claim.status === 'pending' ? 'waiting for approval' : 'still a draft'} and has not been approved yet. Hold the sentence until an approver signs it off.`,
       suggestedText: null,
     });
   }
   const num = checkNumbers(seg.text, claim, ctx);
   if (num && num.verdict === 'NUMBER_MISMATCH') {
     return buildFinding({ ...seg, verdict: 'NUMBER_MISMATCH' }, claim, {
-      why: `The copy says "${num.found.raw}" but ${claim.key} supports ${describeNumber(num.allowed)}.`,
+      why: `The copy says "${num.found.raw}" but ${claim.key} supports ${describeNumber(num.allowed)}. Use the approved figure.`,
       suggestedText: claim.canonical,
     });
   }
@@ -276,14 +276,14 @@ function judgeAgainstClaim(seg, claim, ctx) {
   }
   if ((num && num.verdict === 'NEEDS_QUALIFIER') || requiredQualifierMissing(seg.text, claim)) {
     return buildFinding({ ...seg, verdict: 'NEEDS_QUALIFIER' }, claim, {
-      why: num ? `${claim.key} only supports "${describeNumber(num.allowed)}"; the qualifier is missing.`
-        : `${claim.key} must be stated with the qualifier "${claim.requiredQualifier}".`,
+      why: num ? `${claim.key} only supports "${describeNumber(num.allowed)}". Add the qualifier back, as in the approved wording.`
+        : `${claim.key} must be stated with the qualifier "${claim.requiredQualifier}". Without it the sentence promises more than the evidence shows.`,
       suggestedText: claim.canonical,
     });
   }
   if (!channelOk(claim, channel)) {
     return buildFinding({ ...seg, verdict: 'APPROVED_CHANNEL_MISMATCH' }, claim, {
-      why: `${claim.key} is approved for ${claim.channels.join(', ')}, not ${channel}.`,
+      why: `${claim.key} is approved for ${claim.channels.join(', ')}, not ${channel}. Leave it out of this copy or ask the approver to add ${channel}.`,
       suggestedText: null,
     });
   }
@@ -395,12 +395,20 @@ function unexplained(text, claims, ctx) {
   const known = new Set();
   for (const c of claims) for (const e of claimEntities(c)) known.add(e);
   const ents = [];
-  for (const h of findRiskTerms(text)) if (h.entity && !known.has(h.entity) && !ents.includes(h.match)) ents.push(h.match);
+  for (const h of findRiskTerms(text)) {
+    if (ents.includes(h.match)) continue;
+    if (h.entity && !known.has(h.entity)) ents.push(h.match);
+    // Puffery and absolutes have no entity, but they still say more than the matched claim does
+    // ("ISO 27001 certified and industry-leading"), unless the approved wording itself uses them.
+    else if (!h.entity && LOUD.has(h.category) && !claims.some((c) => claimPhrases(c).some((p) => containsNormalized(p, h.match)))) ents.push(h.match);
+  }
   const allowed = claims.flatMap((c) => claimNumbers(c));
   const nums = extractNumbers(text).filter((n) => n.unit && !allowed.some((a) => unitsCompatible(a.unit, n.unit))
     && !approvedElsewhere(n, null, ctx));
   return { entities: ents, numbers: nums, any: ents.length > 0 || nums.length > 0 };
 }
+
+const LOUD = new Set(['superlative', 'comparative', 'absolute', 'environmental']);
 
 function bestClaim(text, claims, opts) {
   let best = null;
@@ -450,10 +458,11 @@ export function checkCopy(text, claims, opts = {}) {
   // Segments = sentences that contain a risk term, a number with unit, or match a claim,
   // plus claims the caller's LLM extracted (it may catch paraphrases the lexicon misses).
   const segments = [];
-  for (const s of splitSentences(src)) {
+  const scan = maskUrls(src);
+  for (const s of splitSentences(scan)) {
     const risks = findRiskTerms(s.text, opts.extraTerms || []);
     const nums = extractNumbers(s.text).filter((n) => n.unit);
-    segments.push({ ...s, risks, hasNumber: nums.length > 0, source: 'text' });
+    segments.push({ ...s, shown: src.slice(s.start, s.end), risks, hasNumber: nums.length > 0, source: 'text' });
   }
   for (const ec of opts.extractedClaims || []) {
     if (!ec || typeof ec !== 'string') continue;
@@ -464,20 +473,23 @@ export function checkCopy(text, claims, opts = {}) {
       seg.extracted = true;
       continue;
     }
+    const ecScan = maskUrls(ec);
     segments.push({
-      text: ec, start: idx >= 0 ? idx : null, end: idx >= 0 ? idx + ec.length : null,
-      risks: findRiskTerms(ec), hasNumber: extractNumbers(ec).some((n) => n.unit), source: 'extracted', extracted: true,
+      text: ecScan, shown: ec, start: idx >= 0 ? idx : null, end: idx >= 0 ? idx + ec.length : null,
+      risks: findRiskTerms(ecScan), hasNumber: extractNumbers(ecScan).some((n) => n.unit), source: 'extracted', extracted: true,
     });
   }
 
   const judge = (seg) => {
-    const base = { text: seg.text, start: seg.start, end: seg.end };
+    // Judge the URL-masked text, but show the user the words they wrote.
+    const shown = seg.shown != null ? seg.shown : (seg.start != null && seg.end != null ? src.slice(seg.start, seg.end) : seg.text);
+    const base = { text: shown, start: seg.start, end: seg.end };
     const hits = findProhibited(seg, register);
     const live = hits.filter((h) => !h.negated);
     if (live.length) {
       const prohibited = live[0];
       return buildFinding({ ...base, verdict: 'PROHIBITED' }, prohibited.claim, {
-        why: `"${prohibited.variant.text}" is a prohibited wording${prohibited.variant.reason ? `: ${prohibited.variant.reason}` : ''}.`,
+        why: prohibitedWhy(prohibited.variant),
         suggestedText: prohibited.variant.replacement || prohibited.claim.canonical,
         matched: prohibited.variant.text,
         prohibitedMatches: live.map((h) => ({ claimKey: h.claim.key, text: h.variant.text })),
@@ -517,7 +529,7 @@ export function checkCopy(text, claims, opts = {}) {
       const close = nearMiss(seg.text, register, scoreOpts);
       if (close) {
         return buildFinding({ ...base, verdict: 'NEEDS_REVIEW' }, close.claim, {
-          why: `Close to ${close.claim.key} ("${close.claim.canonical}") but not a confident match (${Math.round(close.score * 100)}%). A person should decide whether ${close.claim.key} covers this sentence.`,
+          why: `Close to ${close.claim.key} ("${close.claim.canonical}") but not a confident match (${Math.round(close.score * 100)}%). A person should decide whether ${close.claim.key} covers this sentence.${noteFor(seg.risks)}`,
           suggestedText: null,
           nearest: [close.claim.key],
           score: round(close.score),
@@ -529,8 +541,8 @@ export function checkCopy(text, claims, opts = {}) {
       const closeEnough = near.length && scoreMatch(seg.text, near[0], scoreOpts) >= REVIEW_THRESHOLD;
       return buildFinding({ ...base, verdict: 'UNREGISTERED' }, null, {
         why: seg.risks.length
-          ? `Contains ${seg.risks.map((r) => `"${r.match}"`).slice(0, 3).join(', ')} (${unique(seg.risks.map((r) => r.category)).join(', ')}) with no approved claim behind it.`
-          : 'Looks like a factual claim but nothing in the register supports it.',
+          ? unregisteredWhy(seg.risks)
+          : 'This reads like a factual claim (a figure or a measurable result), but nothing in the register supports it. Register it with the data behind it, or remove the figure.',
         suggestedText: closeEnough ? near[0].canonical : null,
         nearest: near.map((c) => c.key),
         categories: unique(seg.risks.map((r) => r.category)),
@@ -593,7 +605,7 @@ function residualFindings(seg, whole, judge, register, opts, ctx) {
   if (!rest.any) return partFindings.length > 1 && keys.size > 1 ? partFindings : [whole];
   const extra = [...rest.entities, ...rest.numbers.map((n) => n.raw)];
   return [{
-    ...buildFinding({ text: seg.text, start: seg.start, end: seg.end, verdict: 'NEEDS_REVIEW' }, register.find((c) => c.key === whole.claimKey), {
+    ...buildFinding({ text: seg.shown != null ? seg.shown : seg.text, start: seg.start, end: seg.end, verdict: 'NEEDS_REVIEW' }, register.find((c) => c.key === whole.claimKey), {
       why: `Matches ${whole.claimKey}, but the sentence also mentions ${extra.map((e) => `"${e}"`).join(', ')}, which ${whole.claimKey} does not cover. A person should decide.`,
       suggestedText: null,
     }),
@@ -657,6 +669,28 @@ export function splitClauses(seg) {
       return { text: t, start: seg.start + a + lead, end: seg.start + a + lead + t.length, weak };
     })
     .filter((c) => c.text.split(/\s+/).length >= 3);
+}
+
+// A prohibited wording without a reason of its own borrows the lexicon's note for that phrase,
+// so the user learns why it is not allowed, not only that it is not.
+function prohibitedWhy(variant) {
+  if (variant.reason) return `"${variant.text}" is a prohibited wording: ${variant.reason}.`;
+  const hint = guidanceFor(findRiskTerms(variant.text));
+  return `"${variant.text}" is a prohibited wording. ${hint || 'Use the approved wording instead.'}`;
+}
+
+// The first specific note among the hits, with a leading space, or ''.
+function noteFor(risks) {
+  const noted = (risks || []).filter((r) => r.note);
+  return noted.length ? ` ${guidanceFor(noted)}` : '';
+}
+
+// What the user sees for a sentence with risk terms and no claim behind it: the phrases, then the
+// most useful advice (a phrase's own note first, else advice for its category).
+function unregisteredWhy(risks) {
+  const phrases = unique(risks.map((r) => r.match.trim()));
+  const quoted = phrases.slice(0, 3).map((m) => `"${m}"`).join(', ');
+  return `Contains ${quoted} with no approved claim behind it. ${guidanceFor(risks)}`;
 }
 
 function looksLikeClaim(text) {
