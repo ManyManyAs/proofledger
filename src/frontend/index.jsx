@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import ForgeReconciler, {
   Box, Button, DynamicTable, Heading, Inline, Lozenge, LoadingButton, Pressable, SectionMessage, Select, Spinner, Stack,
-  Tab, TabList, TabPanel, Tabs, Text, TextArea, Textfield, Toggle, Label, EmptyState, Link, xcss,
+  Tab, TabList, TabPanel, Tabs, Text, TextArea, Textfield, Toggle, Label, EmptyState, Link, ErrorMessage, HelperMessage, xcss,
 } from '@forge/react';
 import {
   STATUS_APPEARANCE, VERDICT_APPEARANCE, RESULT_APPEARANCE, CHANNELS, card, tabBody, fmtDate, fmtTime,
@@ -11,6 +11,9 @@ import { ClaimModal, ProposeModal, RecordModal } from './modals';
 import { OverviewTab, GettingStarted, SimulateButton, demoSetupMessage } from './overview';
 import { RecallTab } from './recall';
 import { eventAppearance, requesterName } from './logic';
+import {
+  leadDaysValue, parseLeadDays, parseBrandTerms, brandTermsText, brandTermsChanged, DEFAULT_BRAND_TERMS,
+} from './settingsLogic';
 
 const SAMPLE_COPY = `Introducing Lumora Pay Wallets: the best payments platform for global finance teams.
 Lumora Pay is SOC 2 certified and protects your money with AES-256 encryption at rest and in transit.
@@ -250,10 +253,21 @@ function SettingsTab({ call, reload, onSettings }) {
   const [data, setData] = useState(null);
   const [pageId, setPageId] = useState('');
   const [msg, setMsg] = useState(null);
+  const [leadDays, setLeadDays] = useState('');
+  const [brands, setBrands] = useState('');
   const { busy, run } = useMutation(call);
-  useEffect(() => { call('getSettings', {}).then(setData).catch(() => setData({ settings: {}, projects: [] })); }, []);
+  useEffect(() => {
+    call('getSettings', {}).catch(() => ({ settings: {}, projects: [] })).then((d) => {
+      setData(d);
+      setLeadDays(String(leadDaysValue(d.settings)));
+      setBrands(brandTermsText(d.settings && d.settings.brandTerms));
+    });
+  }, []);
   if (!data) return <Spinner />;
-  const s = data.settings;
+  const s = data.settings || {};
+  const lead = parseLeadDays(leadDays);
+  const leadChanged = lead.value != null && lead.value !== leadDaysValue(s);
+  const brandsChanged = brandTermsChanged(brands, s.brandTerms);
   const done = (text) => { setMsg(text); reload(); };
   const save = async (patch, success = 'Settings saved') => {
     const settings = await run('saveSettings', { settings: patch }, { success });
@@ -301,6 +315,33 @@ function SettingsTab({ call, reload, onSettings }) {
           <Select id="recall-project" options={projectOptions} value={projectOptions.find((o) => o.value === s.recallProjectKey) || null} isDisabled={busy}
             onChange={(o) => save({ recallProjectKey: o ? o.value : null }, o ? `Recall tasks will go to ${o.value}` : 'Recall tasks turned off')} isClearable placeholder="No recall tasks" />
         </Box>
+      </Stack>
+      <Stack space="space.100">
+        <Heading size="small">Renewals</Heading>
+        <Label labelFor="renewal-lead">Renewal reminder (days before expiry)</Label>
+        <Inline space="space.100" alignBlock="center">
+          <Box xcss={xcss({ width: '120px' })}>
+            <Textfield id="renewal-lead" type="number" min={0} max={365} value={leadDays} isDisabled={busy} isInvalid={!!lead.error}
+              onChange={(e) => setLeadDays(e.target.value)} />
+          </Box>
+          <Button isDisabled={busy || !leadChanged}
+            onClick={() => save({ renewalLeadDays: lead.value }, `Renewal tasks open ${lead.value} day${lead.value === 1 ? '' : 's'} before expiry`)}>Save</Button>
+        </Inline>
+        {lead.error ? <ErrorMessage>{lead.error}</ErrorMessage>
+          : <HelperMessage>Each day ProofLedger opens a "Renew evidence" task in the recall project for approved claims that expire within this many days.</HelperMessage>}
+      </Stack>
+      <Stack space="space.100">
+        <Heading size="small">Matching</Heading>
+        <Label labelFor="brand-terms">Brand names</Label>
+        <Inline space="space.100" alignBlock="center">
+          <Box xcss={xcss({ width: '360px' })}>
+            <Textfield id="brand-terms" value={brands} isDisabled={busy} placeholder={DEFAULT_BRAND_TERMS.join(', ')}
+              onChange={(e) => setBrands(e.target.value)} />
+          </Box>
+          <Button isDisabled={busy || !brandsChanged}
+            onClick={() => { const terms = parseBrandTerms(brands); save({ brandTerms: terms }, terms.length ? 'Brand names saved' : 'Using the default brand names'); setBrands(brandTermsText(terms)); }}>Save</Button>
+        </Inline>
+        <HelperMessage>Comma separated. Names ignored when matching claims, so "Lumora Pay is SOC 2 certified" and "We are SOC 2 certified" match the same claim. Leave empty to use {DEFAULT_BRAND_TERMS.join(', ')}.</HelperMessage>
       </Stack>
       <Stack space="space.100">
         <Heading size="small">Policy</Heading>

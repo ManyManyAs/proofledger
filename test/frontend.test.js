@@ -6,6 +6,10 @@ import {
   proposalPayload, timeline, eventAppearance, bylineSummary, simulateMessage, prettyCategory, daysUntil, errorText, totalClaims,
 } from '../src/frontend/logic.js';
 import { LUMORA_CLAIMS } from '../src/demo/lumora.js';
+import {
+  leadDaysValue, parseLeadDays, parseBrandTerms, brandTermsText, brandTermsChanged, DEFAULT_BRAND_TERMS, DEFAULT_RENEWAL_LEAD_DAYS,
+} from '../src/frontend/settingsLogic.js';
+import * as engine from '../src/engine/engine.js';
 
 const NOW = new Date('2026-12-09T12:00:00Z');
 const ACC = '5b10ac8d82e05b22cc7d4ef5';
@@ -228,5 +232,62 @@ describe('frontend source hygiene', () => {
     const src = readFileSync(new URL('index.jsx', dir), 'utf8');
     expect(src).toMatch(/<ClaimText claim=\{c\} onOpen=\{onOpen\} \/>/);
     expect(src).not.toMatch(/<Heading size="large">ProofLedger<\/Heading>/);
+  });
+});
+
+describe('settings: renewal reminder and brand names', () => {
+
+  it('shows 30 days unless a valid lead time is stored, like the renewal sweep', () => {
+    expect(DEFAULT_RENEWAL_LEAD_DAYS).toBe(30);
+    expect(leadDaysValue({})).toBe(30);
+    expect(leadDaysValue(null)).toBe(30);
+    expect(leadDaysValue({ renewalLeadDays: 'abc' })).toBe(30);
+    expect(leadDaysValue({ renewalLeadDays: -4 })).toBe(30);
+    expect(leadDaysValue({ renewalLeadDays: 0 })).toBe(0);
+    expect(leadDaysValue({ renewalLeadDays: '45' })).toBe(45);
+  });
+
+  it('accepts whole numbers from 0 to 365 and explains anything else', () => {
+    expect(parseLeadDays('14')).toEqual({ value: 14 });
+    expect(parseLeadDays(' 0 ')).toEqual({ value: 0 });
+    expect(parseLeadDays(365)).toEqual({ value: 365 });
+    expect(parseLeadDays('').error).toMatch(/Enter/);
+    expect(parseLeadDays('7.5').error).toMatch(/whole number/);
+    expect(parseLeadDays('-3').error).toMatch(/whole number/);
+    expect(parseLeadDays('400').error).toMatch(/365/);
+  });
+
+  it('splits brand names on commas, trims and drops blanks and repeats', () => {
+    expect(parseBrandTerms(' Lumora Pay ,, Lumora , lumora,  ')).toEqual(['Lumora Pay', 'Lumora']);
+    expect(parseBrandTerms('Acme\nAcme   Cloud')).toEqual(['Acme', 'Acme Cloud']);
+    expect(parseBrandTerms('')).toEqual([]);
+    expect(parseBrandTerms(undefined)).toEqual([]);
+    expect(parseBrandTerms(Array.from({ length: 30 }, (_, i) => `B${i}`).join(','))).toHaveLength(20);
+    expect(parseBrandTerms('x'.repeat(100))[0]).toHaveLength(60);
+  });
+
+  it('round trips to the text field and detects real changes only', () => {
+    expect(brandTermsText(['Acme', 'Acme Cloud'])).toBe('Acme, Acme Cloud');
+    expect(brandTermsText(null)).toBe('');
+    expect(brandTermsChanged('Acme, Acme Cloud ', ['Acme', 'Acme Cloud'])).toBe(false);
+    expect(brandTermsChanged('Acme', ['Acme', 'Acme Cloud'])).toBe(true);
+    expect(brandTermsChanged('', undefined)).toBe(false);
+  });
+
+  it('uses the same default brand names as the engine', () => {
+    expect(DEFAULT_BRAND_TERMS).toEqual(engine.DEFAULT_BRAND_TERMS);
+  });
+
+  it('saved brand names make the brand and "we" forms match the same claim', () => {
+    const claim = { key: 'CLM-1', status: 'approved', category: 'certification', canonical: 'Acme Cloud is SOC 2 certified', aliases: [] };
+    const res = engine.checkCopy('We are SOC 2 certified.', [claim], { now: NOW, brandTerms: parseBrandTerms('Acme Cloud, Acme') });
+    expect(res.findings.some((f) => f.claimKey === 'CLM-1')).toBe(true);
+  });
+
+  it('wires both fields into the Settings tab', () => {
+    const src = readFileSync(new URL('../src/frontend/index.jsx', import.meta.url), 'utf8');
+    expect(src).toMatch(/renewalLeadDays:/);
+    expect(src).toMatch(/brandTerms:/);
+    expect(src).toMatch(/Renewal reminder \(days before expiry\)/);
   });
 });
