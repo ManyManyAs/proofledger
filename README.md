@@ -19,6 +19,7 @@ Marketing, sales and PR teams constantly repeat product claims: "SOC 2 Type II",
 | **Rovo agent** | *Claims Counsel* reviews copy in Jira and Confluence chats, explains each finding and proposes compliant wording. |
 | **Workflow gate** | A Jira workflow validator blocks transitions (e.g. "Ready to publish") when the issue's copy contains BLOCKED claims. |
 | **Confluence byline** | Every page shows its claims status, or "Evidence for N claims" on evidence pages. |
+| **Claim macro** | Insert an approved claim into any Confluence page with the *ProofLedger claim* macro. It shows the approved wording while the claim is valid and turns into a red warning by itself when the claim goes stale, expires or is retired. |
 
 ## MCP tools
 
