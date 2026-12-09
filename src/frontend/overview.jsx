@@ -189,6 +189,6 @@ export function GettingStarted({ call, claims, settings, onSettings, reload }) {
 
 export function demoSetupMessage(r) {
   if (!r) return '';
-  return `${r.claims} claims loaded, evidence page ready${r.pinned && r.pinned.length ? ` (backs ${r.pinned.join(', ')})` : ''}, sample publication recorded.`;
+  return `${r.claims} claims loaded, evidence page ready${r.pinned && r.pinned.length ? ` (backs ${r.pinned.join(', ')})` : ''}, sample publication recorded${r.demoTask ? `, launch copy task ${r.demoTask} ready for the Claims check panel` : ''}.`;
 }
 

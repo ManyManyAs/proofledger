@@ -152,3 +152,36 @@ describe('ProofLedger tasks', () => {
     expect(res).toMatchObject({ status: 'PASS', managed: 'recall', claimKey: 'CLM-1', gateWouldBlock: false, findings: [] });
   });
 });
+
+describe('demo launch copy task', () => {
+  it('creates the task once, then resets the same one', async () => {
+    const { ensureDemoTask } = await import('../src/index.js');
+    let settings = { recallProjectKey: 'MC' };
+    const store = { getSettings: async () => settings, saveSettings: async (s) => { settings = { ...settings, ...s }; return settings; } };
+    const calls = [];
+    const atl = {
+      createIssue: async (x) => { calls.push(['create', x]); return 'MC-100'; },
+      updateIssue: async (k, x) => { calls.push(['update', k, x]); return k; },
+    };
+    expect(await ensureDemoTask(store, atl)).toBe('MC-100');
+    expect(calls[0][1]).toMatchObject({ projectKey: 'MC', labels: ['proofledger-demo'] });
+    expect(calls[0][1].description).toContain('SOC 2 certified');
+    expect(await ensureDemoTask(store, atl)).toBe('MC-100');
+    expect(calls.map((c) => c[0])).toEqual(['create', 'update']);
+  });
+  it('recreates the task when the old one is gone, and skips without a project', async () => {
+    const { ensureDemoTask } = await import('../src/index.js');
+    let settings = { recallProjectKey: 'MC', demoTaskKey: 'MC-5' };
+    const store = { getSettings: async () => settings, saveSettings: async (s) => { settings = { ...settings, ...s }; return settings; } };
+    const atl = { createIssue: async () => 'MC-101', updateIssue: async () => { throw new Error('404'); } };
+    expect(await ensureDemoTask(store, atl)).toBe('MC-101');
+    expect(settings.demoTaskKey).toBe('MC-101');
+    expect(await ensureDemoTask({ getSettings: async () => ({}) }, atl)).toBe(null);
+  });
+  it('uses the same copy as the Check tab', async () => {
+    const { DEMO_COPY } = await import('../src/demo/lumora.js');
+    const fs = await import('node:fs');
+    const ui = fs.readFileSync(new URL('../src/frontend/index.jsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    expect(ui).toContain(DEMO_COPY);
+  });
+});

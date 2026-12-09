@@ -8,7 +8,7 @@ import { createStore, createKvsBackend } from './store/store.js';
 import { createService, cleanPageId } from './service.js';
 import { createCascade } from './cascade.js';
 import { createAtlassian, adfToText } from './atlassian.js';
-import { demoClaims } from './demo/lumora.js';
+import { demoClaims, DEMO_COPY, DEMO_TASK_SUMMARY } from './demo/lumora.js';
 import { macroClaim, normalizeClaimKey } from './frontend/macro-logic.js';
 
 import { readSnapshot, createSnapshotStore, publishSnapshot, drainOutbox, applyOutbox, findRegisterPage } from './snapshot.js';
@@ -216,8 +216,32 @@ rw('loadDemo', async (p, c, { store }) => {
   return { loaded: await store.seed(demoClaims(new Date()), actorOf(c) || 'demo') };
 });
 rw('seedEvidencePage', async (p, c, { svc }) => svc.seedEvidencePage(actorOf(c)));
+// A Jira task holding the demo launch copy, so the Claims check panel and the workflow gate have
+// something to judge. Created once in the recall project, then reset to the same copy each time.
+export async function ensureDemoTask(store, atl) {
+  const settings = await store.getSettings();
+  if (!settings.recallProjectKey || !atl || !atl.createIssue) return null;
+  const description = `${DEMO_COPY}\n\nOpen the Claims check panel on this issue to see what ProofLedger thinks of this copy.`;
+  try {
+    if (settings.demoTaskKey && atl.updateIssue) {
+      try {
+        await atl.updateIssue(settings.demoTaskKey, { summary: DEMO_TASK_SUMMARY, description });
+        return settings.demoTaskKey;
+      } catch (e) { /* deleted or moved: create a new one */ }
+    }
+    const key = await atl.createIssue({
+      projectKey: settings.recallProjectKey, issueType: 'Task', summary: DEMO_TASK_SUMMARY, description, labels: ['proofledger-demo'],
+    });
+    await store.saveSettings({ demoTaskKey: key });
+    return key;
+  } catch (e) {
+    console.error('demo task', e);
+    return null;
+  }
+}
+
 // Demo reset for repeatable walkthroughs: demo register, restored evidence page, one sample publication.
-rw('resetDemo', async (p, c, { store, svc }) => {
+rw('resetDemo', async (p, c, { store, svc, atl }) => {
   const actor = actorOf(c) || 'demo';
   const seeded = demoClaims(new Date());
   await store.seed(seeded, actor);
@@ -231,7 +255,8 @@ rw('resetDemo', async (p, c, { store, svc }) => {
     text: 'Lumora Pay has a SOC 2 Type II report. Customer data is encrypted at rest with AES-256 and in transit with TLS 1.2+.',
     channel: 'web', url: 'https://lumora.example/security', title: 'Security page', actor,
   });
-  return { claims: seeded.length, cleared, page: evidence.page, pinned: evidence.pinned, publication: pub.claimKeys };
+  const demoTask = await ensureDemoTask(store, atl);
+  return { claims: seeded.length, cleared, page: evidence.page, pinned: evidence.pinned, publication: pub.claimKeys, demoTask };
 });
 r('getOverview', async (p, c, { svc }) => svc.overview());
 // Demo: remove a pinned sentence from the seeded evidence page and run the cascade now.

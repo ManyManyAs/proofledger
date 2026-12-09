@@ -11,7 +11,7 @@ You need a Jira + Confluence site where you are an admin. Each step lists what y
 1. **Install.** Installation link: see the Devpost submission. Install on both Jira and Confluence.
    *Expected:* ProofLedger appears under **Apps** in Jira.
 2. **Set up the demo.** In Jira open **Apps > ProofLedger** and click **Set up the Lumora Pay demo**. In the **Getting started** checklist, pick a Jira project for recall tasks.
-   *Expected:* a register of 26 claims for the fictional company Lumora Pay, a Confluence page "Lumora Pay: Security & Compliance Facts" that the claims are pinned to, one sample publication (the Security page), and all three checklist items ticked.
+   *Expected:* a register of 26 claims for the fictional company Lumora Pay, a Confluence page "Lumora Pay: Security & Compliance Facts" that the claims are pinned to, one sample publication (the Security page), a Jira task "Launch page copy: Lumora Pay Wallets" in your recall project holding the same launch copy, and all three checklist items ticked.
 3. **Overview.** Open the **Overview** tab.
    *Expected:* tiles for approved, stale or expired, waiting approval and open recalls, a status donut, claims by category, and claims expiring soon.
 4. **Check copy.** Open **Check**. The sample Lumora Pay launch copy is already in the box. Click **Check copy**.
@@ -20,11 +20,11 @@ You need a Jira + Confluence site where you are an admin. Each step lists what y
    *Expected:* CLM-26 becomes approved and the Audit tab records who approved which wording on which evidence. Now click **Propose claim** in Register, send your own claim for approval, open it from Approvals.
    *Expected:* approving is blocked: "Two-person rule: someone else must approve this claim."
 6. **Simulate evidence change.** Back on **Overview**, click **Simulate evidence change**. This removes a pinned sentence from the evidence page and runs the cascade at once.
-   *Expected:* CLM-1 ("Lumora Pay has a SOC 2 Type II report") turns **STALE** and a recall task opens in your recall project, listing the Security page publication. In Confluence, a page with the ProofLedger claim macro for CLM-1 turns red, and the ProofLedger byline on the evidence page shows CLM-1 as stale.
+   *Expected:* CLM-1 ("Lumora Pay has a SOC 2 Type II report") turns **STALE** and a recall task opens in your recall project, listing the Security page publication. The ProofLedger byline on the evidence page shows CLM-1 as stale. Optional: on any Confluence page insert the **ProofLedger claim** macro with key CLM-1 before you simulate; after the simulation, reload the page and the macro turns red with the reason.
 7. **Workflow gate** (company-managed project). **Project settings > Workflows**, edit the workflow, select a transition (for example to Done), **Validators > Add validator > ProofLedger claims gate**, then publish the workflow. Create an issue with the description "Lumora Pay is SOC 2 certified." and run that transition.
-   *Expected:* the transition is refused with "ProofLedger blocked this transition. PROHIBITED CLM-1: ..." and a pointer to the Check tab.
-8. **Claims check issue panel.** On the same issue, open the **Claims check** panel.
-   *Expected:* the same verdicts, the fixed copy, and a warning that the publish gate will block the transition.
+   *Expected:* the transition is refused with "ProofLedger blocked this transition because the copy uses claims that cannot be published: CLM-1 (PROHIBITED). Open the "Claims check" panel on this issue to see why and get fixed copy."
+8. **Claims check issue panel.** Open the demo task "Launch page copy: Lumora Pay Wallets" (or the issue from step 7) and open **Claims check** from the issue's apps button.
+   *Expected:* BLOCKED with the same verdicts as the Check tab, a warning that the publish gate will block the transition, and **Show fixed copy**. On a recall task the panel says it is a ProofLedger recall task and does not judge it, because it quotes the stale claim on purpose.
 9. **Rovo.** Rovo must be enabled on the site. In Rovo chat pick **Claims Counsel** and try a starter: "Can we say we are SOC 2 certified?", "What did we publish that is now stale?" or "Give me approved claims for a sales email".
    *Expected:* answers built from the register, with verdicts and approved wording. It never softens a BLOCKED result.
 10. **MCP.** A site admin opens admin.atlassian.com > **Apps > Sites > Connected apps > ProofLedger** and turns on **Expose tools to MCP-compatible apps**. Add this to your MCP client (Claude, Cursor, VS Code) and sign in with OAuth when asked:

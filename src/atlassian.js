@@ -141,6 +141,16 @@ export function createAtlassian() {
       return data.key;
     },
 
+    async updateIssue(issueIdOrKey, { summary, description }) {
+      const res = await asApp().requestJira(route`/rest/api/3/issue/${issueIdOrKey}`, {
+        method: 'PUT',
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields: { summary: String(summary).slice(0, 250), description: textToAdf(description) } }),
+      });
+      if (!res.ok) throw new Error(`update issue: ${res.status}`);
+      return issueIdOrKey;
+    },
+
     async getIssue(issueIdOrKey) {
       const res = await asApp().requestJira(route`/rest/api/3/issue/${issueIdOrKey}?fields=summary,description,status,labels,project`, {
         headers: { Accept: 'application/json' },
