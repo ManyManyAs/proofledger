@@ -2,6 +2,7 @@
 // for every place the claim was published. Platform calls go through `atl` so this is testable.
 
 import { containsNormalized } from './engine/normalize.js';
+import { findBlastRadius, unrecordedCopyLines } from './blast.js';
 
 // Named entities Confluence storage format commonly uses. Dashes and curly quotes are folded to
 // plain ASCII so a quote typed on a keyboard still matches the page.
@@ -88,15 +89,17 @@ export function quoteStillPresent(quote, text) {
   return containsNormalized(text, quote);
 }
 
-export function createCascade({ store, atl, log = () => {} }) {
+export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs = 8000 }) {
   async function openRecall(claim, reason, actor) {
     const settings = await store.getSettings();
-    const usages = (await store.usages(claim.key)).filter((u) => !u.recalled);
+    const allUsages = await store.usages(claim.key);
+    const usages = allUsages.filter((u) => !u.recalled);
     const result = { claimKey: claim.key, usages: usages.length, issueKey: null };
     if (!settings.recallProjectKey || !atl || !atl.createIssue) return result;
     const lines = usages.length
       ? usages.map((u) => `- ${u.title || u.url || 'untitled'} (${u.channel || 'any channel'}${u.url ? `, ${u.url}` : ''})`)
       : ['- No recorded publications. Check other channels manually.'];
+    const copies = await possibleCopies(claim, allUsages);
     try {
       const issueKey = await atl.createIssue({
         projectKey: settings.recallProjectKey,
@@ -109,6 +112,7 @@ export function createCascade({ store, atl, log = () => {} }) {
           '',
           `Published in ${usages.length} place(s):`,
           ...lines,
+          ...(copies.length ? ['', 'Possible unrecorded copies (pages and issues that contain the claim wording; check each one):', ...copies] : []),
           '',
           'Remove or rewrite the claim in each place, then ask the claim owner to re-approve it.',
         ].join('\n'),
@@ -122,6 +126,24 @@ export function createCascade({ store, atl, log = () => {} }) {
       await store.logEvent(claim.key, 'recall:failed', { error: String(e.message || e) }, actor);
     }
     return result;
+  }
+
+  // Search for copies nobody recorded. Best effort: a slow or failing search never stops the recall.
+  async function possibleCopies(claim, usages) {
+    if (!atl || (!atl.searchConfluenceText && !atl.searchJiraText)) return [];
+    let timer;
+    try {
+      const radius = await Promise.race([
+        findBlastRadius({ claim, usages, atl, limit: 10 }),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), copySearchTimeoutMs); }),
+      ]);
+      return unrecordedCopyLines(radius, 10);
+    } catch (e) {
+      log(`copy search failed for ${claim.key}: ${e && e.message}`);
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function markStale(claim, reason, actor = 'cascade') {

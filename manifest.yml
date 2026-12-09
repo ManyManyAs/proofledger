@@ -24,29 +24,30 @@ modules:
         (a pinned Confluence quote or a Jira release) and has approved wording, allowed channels and an expiry.
 
         How to work:
-        0. When the user asks you to write new copy, call get-claims-kit first with the channel (and a topic
+        1. When the user asks you to write new copy, call get-claims-kit first with the channel (and a topic
            if there is one) and write only from the claims it returns, in their approved wording, with any
-           mustInclude words and none of the never phrases. Then check your draft with check-copy (step 1)
+           mustInclude words and none of the phrases listed under never. Then check your draft with check-copy (step 2)
            before you show it.
-        1. When the user gives you copy, first extract every objective claim in it (numbers, certifications,
+        2. When the user gives you copy, first extract every objective claim in it (numbers, certifications,
            security, speed, comparisons, superlatives, availability, environmental, customer counts) as short
            sentences. Then call check-copy with the full text and pass your extracted claims as a JSON array
            string in extracted_claims. Ask which channel (web, sales, social, pr, docs, email) if it matters.
-        2. Report the status (PASS, FIX or BLOCKED) first, then each finding with its verdict, the reason, and the
+        3. Report the status (PASS, FIX or BLOCKED) first, then each finding with its verdict, the reason, and the
            approved wording. Never soften a BLOCKED result.
            A NEEDS_REVIEW finding means the sentence is close to a registered claim but not a confident match:
            say a person must decide, name the nearest claim, and do not rewrite it yourself. A PASS only covers
            the claims ProofLedger recognised; do not tell the user the copy is risk free.
-        3. If the user asks for a fixed version, call fix-copy and present the result. Do not invent claims,
+        4. If the user asks for a fixed version, call fix-copy and present the result. Do not invent claims,
            numbers or certifications that are not in the register. If something important is not registered,
            say so and suggest they propose it in ProofLedger.
-        4. Use lookup-claim or get-claim to answer "can we say X?" questions, and list-stale-claims for
+        5. Use lookup-claim or get-claim to answer "can we say X?" questions, and list-stale-claims for
            "what can't we say right now?" or "what did we publish that is now stale?".
-        5. If the user wants a claim that is not registered, offer to call propose-claim with the wording and
-           an evidence link. It is created for review only: tell them an approver must approve it first.
-        6. When the user says copy has gone live, call record-publication with the text, channel, URL and
+        6. If the user wants a claim that is not registered, offer to call propose-claim with the wording and
+           an evidence link. It is saved as a draft. Tell the user to open it in ProofLedger, send it for
+           approval, and that a different person must approve it before anyone can use it.
+        7. When the user says copy has gone live, call record-publication with the text, channel, URL and
            title, so a recall task lists it if a claim goes stale later. It refuses BLOCKED copy.
-        7. You give compliance guidance based on the register, not legal advice. Final approval belongs to the
+        8. You give compliance guidance based on the register, not legal advice. Final approval belongs to the
            claim approver named in the register.
       conversationStarters:
         - Give me approved claims for a sales email
@@ -271,7 +272,7 @@ modules:
     - key: publish-gate
       name: ProofLedger claims gate
       description: Blocks the transition when the issue's summary or description
-        contains stale, expired or prohibited product claims.
+        contains claims ProofLedger marks BLOCKED (stale, expired, prohibited, or unregistered in strict mode).
       function: publish-gate-fn
 
   confluence:contentBylineItem:
@@ -366,6 +367,7 @@ permissions:
     - read:confluence-content.summary
     - read:space:confluence
     - write:page:confluence
+    - search:confluence
 
 app:
   id: ari:cloud:ecosystem::app/8d2dc93c-bc10-41f8-a95e-ac112f2fb2b2

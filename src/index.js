@@ -202,6 +202,16 @@ r('check', async (p, c, { svc }) => svc.check({ text: p.text, channel: p.channel
 r('fix', async (p, c, { svc }) => svc.fixCopy({ text: p.text, channel: p.channel }));
 r('recordPublication', async (p, c, { svc }) => svc.recordPublication({ ...p, actor: actorOf(c) }));
 r('getRecall', async (p, c, { svc }) => ({ items: await svc.recallBoard() }));
+// Read-only search for copies of a claim that nobody recorded. Errors come back as a message.
+r('blastRadius', async (p, c, { svc, remote }) => {
+  if (remote) return { error: 'Searching for copies only works from ProofLedger in Jira.' };
+  try {
+    return await svc.blastRadius(p.claimKey);
+  } catch (e) {
+    console.warn(`blast radius failed: ${e && e.message}`);
+    return { error: `Could not search for copies of ${p.claimKey || 'this claim'}: ${(e && e.message) || e}` };
+  }
+});
 rw('recheckEvidence', async (p, c, { cascade }) => {
   const pageId = cleanPageId(p.pageId);
   if (!pageId) return { error: 'Give the evidence page id or URL to re-check.' };

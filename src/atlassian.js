@@ -1,5 +1,6 @@
 // Atlassian REST access for ProofLedger (runs as the app; no egress outside Atlassian).
 import { asApp, route } from '@forge/api';
+import { confluenceTextCql, jiraTextJql, MAX_RESULTS } from './blast.js';
 
 // Confluence returns webui links relative to /wiki; Link in a Jira page needs the full site path.
 function wikiUrl(p) {
@@ -17,6 +18,11 @@ async function json(res, what) {
     throw err;
   }
   return res.status === 204 ? null : res.json();
+}
+
+// Search excerpts mark hits with @@@hl@@@ ... @@@endhl@@@ and may carry HTML.
+function plainExcerpt(s) {
+  return String(s || '').replace(/@@@(?:end)?hl@@@/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 // Plain text to Atlassian Document Format (paragraphs, simple bullet lists).
@@ -163,6 +169,40 @@ export function createAtlassian() {
         headers: { Accept: 'application/json' },
       });
       return json(res, 'get version');
+    },
+
+    // Confluence pages and blog posts holding any of the phrases (CQL phrase search, read-only).
+    async searchConfluenceText(phrases, { limit = MAX_RESULTS } = {}) {
+      const cql = confluenceTextCql(phrases || []);
+      if (!cql) return [];
+      const res = await asApp().requestConfluence(route`/wiki/rest/api/search?cql=${cql}&limit=${String(limit)}`, {
+        headers: { Accept: 'application/json' },
+      });
+      const data = await json(res, 'Confluence text search');
+      return (data.results || []).filter((r) => r.content && r.content.id).map((r) => ({
+        id: String(r.content.id),
+        type: r.content.type || null,
+        title: r.content.title || plainExcerpt(r.title),
+        url: wikiUrl(r.content) || (r.url ? wikiUrl({ _links: { webui: r.url } }) : null),
+        excerpt: plainExcerpt(r.excerpt),
+      }));
+    },
+
+    // Jira issues whose text holds any of the phrases (JQL phrase search, read-only).
+    async searchJiraText(phrases, { limit = MAX_RESULTS } = {}) {
+      const jql = jiraTextJql(phrases || []);
+      if (!jql) return [];
+      const res = await asApp().requestJira(route`/rest/api/3/search/jql?jql=${jql}&maxResults=${String(limit)}&fields=${'summary,labels,description'}`, {
+        headers: { Accept: 'application/json' },
+      });
+      const data = await json(res, 'Jira text search');
+      return (data.issues || []).map((i) => {
+        const f = i.fields || {};
+        return {
+          id: String(i.id), key: i.key, title: f.summary || i.key, url: `/browse/${i.key}`,
+          labels: f.labels || [], text: adfToText(f.description),
+        };
+      });
     },
 
     async listProjects() {

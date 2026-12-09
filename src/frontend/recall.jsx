@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Box, Button, DynamicTable, EmptyState, Inline, Link, Lozenge, Pressable, Spinner, Stack, Text, xcss } from '@forge/react';
+import { Box, Button, DynamicTable, EmptyState, Inline, Link, Lozenge, Pressable, SectionMessage, Spinner, Stack, Text, xcss } from '@forge/react';
 import { STATUS_APPEARANCE, card, fmtDate, fmtTime, openPath } from './shared';
-import { issuePath, timeline } from './logic';
+import { issuePath, timeline, blastRadiusSummary } from './logic';
 
 const pressText = xcss({ width: '100%', padding: 'space.0', backgroundColor: 'color.background.neutral.subtle', borderRadius: 'border.radius' });
 
@@ -42,6 +42,47 @@ function Usages({ usages }) {
   return <DynamicTable head={head} rows={rows} />;
 }
 
+// Pages and issues that still carry the claim's wording, found by a Confluence and Jira text search.
+function UnrecordedCopies({ call, claimKey }) {
+  const [state, setState] = useState({ busy: false, data: null, error: null });
+  const search = async () => {
+    setState({ busy: true, data: null, error: null });
+    try {
+      const data = await call('blastRadius', { claimKey }, { quiet: true });
+      setState({ busy: false, data, error: null });
+    } catch (e) {
+      setState({ busy: false, data: null, error: String((e && e.message) || e) });
+    }
+  };
+  const { busy, data, error } = state;
+  const head = { cells: ['Where', 'Type', 'Matched wording', 'Recorded'].map((h) => ({ key: h, content: h })) };
+  const rows = data ? data.results.map((r, i) => ({
+    key: `b${i}`,
+    cells: [
+      { key: 'w', content: r.url ? <Link href={r.url} openNewTab>{r.key ? `${r.key}: ${r.title}` : r.title}</Link> : <Text>{r.title}</Text> },
+      { key: 't', content: <Text>{r.kind === 'page' ? 'Confluence page' : 'Jira issue'}</Text> },
+      { key: 'm', content: <Text>{r.matched && r.matched.length ? r.matched.map((m) => `"${m}"`).join(', ') : 'similar wording'}</Text> },
+      { key: 'r', content: r.recorded ? <Lozenge appearance="success">recorded</Lozenge> : <Lozenge appearance="removed">not recorded</Lozenge> },
+    ],
+  })) : [];
+  return (
+    <Stack space="space.100">
+      <Inline space="space.100" alignBlock="center">
+        <Button spacing="compact" onClick={search} isDisabled={busy}>{data ? 'Search again' : 'Find unrecorded copies'}</Button>
+        {busy ? <Spinner size="small" /> : null}
+        {data ? <Text size="small" color="color.text.subtle">{blastRadiusSummary(data)}</Text> : null}
+      </Inline>
+      {error ? <SectionMessage appearance="error" title="Search did not work"><Text>{error}</Text></SectionMessage> : null}
+      {data && data.errors && data.errors.length ? (
+        <SectionMessage appearance="warning" title="Part of the search did not work">
+          {data.errors.map((e, i) => <Text key={i}>{e.message}</Text>)}
+        </SectionMessage>
+      ) : null}
+      {rows.length ? <DynamicTable head={head} rows={rows} /> : null}
+    </Stack>
+  );
+}
+
 export function RecallTab({ call, onOpen, refreshKey }) {
   const [items, setItems] = useState(null);
   useEffect(() => { call('getRecall', {}).then((r) => setItems((r && r.items) || [])).catch(() => setItems([])); }, [refreshKey]);
@@ -64,6 +105,7 @@ export function RecallTab({ call, onOpen, refreshKey }) {
             <Text>{it.reason || 'No reason recorded.'}</Text>
             <Timeline call={call} claimKey={it.claimKey} refreshKey={refreshKey} />
             <Usages usages={it.usages || []} />
+            <UnrecordedCopies call={call} claimKey={it.claimKey} />
           </Stack>
         </Box>
       ))}

@@ -5,6 +5,7 @@ import { splitSentences, containsNormalized } from './engine/normalize.js';
 import { htmlToText, quoteStillPresent, macroClaimKeys, macroFinding } from './cascade.js';
 import { newestFirst } from './store/store.js';
 import { REGISTER_TITLE } from './snapshot.js';
+import { findBlastRadius } from './blast.js';
 
 const MAX_FINDINGS = 25;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -165,6 +166,18 @@ export function createService({ store, atl }) {
         });
       }
       return out;
+    },
+
+    // Blast radius: Confluence pages and Jira issues that still carry the claim's wording, marked
+    // recorded when they match a recorded publication. Read-only.
+    async blastRadius(claimKey) {
+      const key = String(claimKey || '').trim().toUpperCase();
+      if (!key) throw new Error('Give a claim key, for example CLM-4.');
+      const claim = await store.getClaim(key);
+      if (!claim) throw new Error(`No claim ${key}`);
+      if (!atl || (!atl.searchConfluenceText && !atl.searchJiraText)) throw new Error('Searching for copies only works from ProofLedger in Jira.');
+      const usages = await store.usages(claim.key).catch(() => []);
+      return findBlastRadius({ claim, usages, atl });
     },
 
     async propose({ text, evidenceUrl, category, channels, rationale, actor, requestApproval }) {
