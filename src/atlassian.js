@@ -1,6 +1,14 @@
 // Atlassian REST access for ProofLedger (runs as the app; no egress outside Atlassian).
 import { asApp, route } from '@forge/api';
 
+// Confluence returns webui links relative to /wiki; Link in a Jira page needs the full site path.
+function wikiUrl(p) {
+  const u = p && p._links && p._links.webui;
+  if (!u) return null;
+  if (/^https?:/.test(u) || u.startsWith('/wiki/')) return u;
+  return '/wiki' + (u.startsWith('/') ? u : '/' + u);
+}
+
 async function json(res, what) {
   if (!res.ok) {
     const body = await res.text().catch(() => '');
@@ -44,7 +52,7 @@ export function createAtlassian() {
         version: p.version && p.version.number,
         body: p.body && p.body.storage ? p.body.storage.value : '',
         spaceId: p.spaceId,
-        url: p._links && p._links.webui ? p._links.webui : null,
+        url: wikiUrl(p),
       };
     },
 
@@ -72,7 +80,7 @@ export function createAtlassian() {
         body: JSON.stringify({ spaceId, status: 'current', title, body: { representation: 'storage', value: body } }),
       });
       const p = await json(res, 'create page');
-      return { id: p.id, title: p.title, version: p.version && p.version.number, url: p._links && p._links.webui };
+      return { id: p.id, title: p.title, version: p.version && p.version.number, url: wikiUrl(p) };
     },
 
     async updatePage({ id, title, version, body }) {

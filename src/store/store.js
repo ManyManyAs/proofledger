@@ -127,9 +127,11 @@ export function createStore(backend) {
 
     async saveClaim(claim, actor, eventType = 'updated', detail = {}) {
       const c = { ...claim };
+      const isNew = !c.key;
       if (!c.key) c.key = `CLM-${await nextNumber('claim')}`;
       c.updatedAt = nowIso();
       if (!c.createdAt) c.createdAt = c.updatedAt;
+      if (isNew && actor && !c.createdBy) c.createdBy = actor;
       await backend.set(CLAIM, c.key, toRow(c));
       await logEvent(c.key, eventType, detail, actor);
       return c;
@@ -157,10 +159,14 @@ export function createStore(backend) {
       return (await backend.queryEq(CLAIM, 'jiraVersion', String(name))).map((r) => r.value.data);
     },
 
+    async allEvents() {
+      return (await backend.all(EVENT)).map(withSeq);
+    },
+
     async events(claimKey) {
       return (await backend.queryEq(EVENT, 'claimKey', claimKey))
-        .map((r) => r.value)
-        .sort((a, b) => (a.at < b.at ? 1 : -1));
+        .map(withSeq)
+        .sort(newestFirst);
     },
 
     // Record that copy using some claims was published somewhere (for recall).
@@ -229,7 +235,19 @@ export function defaultSettings() {
     blockOnUnregistered: false,
     publishGateStatuses: ['Published', 'Done'],
     customTerms: [],
+    separationOfDuties: true,
   };
+}
+
+// Event keys end in a global counter (<claimKey>#<iso>#<n>), which orders events logged in the same ms.
+function withSeq(r) {
+  const n = parseInt(String(r.key || '').split('#').pop(), 10);
+  return { ...r.value, seq: Number.isFinite(n) ? n : 0 };
+}
+
+export function newestFirst(a, b) {
+  if (a.at !== b.at) return a.at < b.at ? 1 : -1;
+  return (b.seq || 0) - (a.seq || 0);
 }
 
 function keyNum(k) {

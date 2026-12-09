@@ -90,6 +90,7 @@ export const getClaimAction = action(async (p, c, { svc }) => {
     mustInclude: claim.requiredQualifier || null, channels: claim.channels && claim.channels.length ? claim.channels : ['any'],
     expiresAt: claim.expiresAt || null, approver: claim.approver || null, owner: claim.owner || null,
     evidence: claim.evidence || null, publications: r.usages.length,
+    approval: claim.approval ? { at: claim.approval.at, approver: claim.approval.name || claim.approver || null, note: claim.approval.note, wording: claim.approval.wording, evidence: claim.approval.evidence } : null,
     history: r.events.slice(0, 10).map((e) => ({ at: e.at, type: e.type })),
   };
 });
@@ -123,9 +124,14 @@ const rw = (name, fn) => r(name, async (p, c, ctx) => {
 });
 
 r('getRegister', async (p, c, { store }) => ({ claims: await store.listClaims(), settings: await store.getSettings() }));
-r('getClaim', async (p, c, { svc }) => svc.getClaim(p.key));
-rw('saveClaim', async (p, c, { store }) => store.saveClaim(p.claim, actorOf(c), p.claim.key ? 'updated' : 'created'));
-rw('approveClaim', async (p, c, { svc }) => svc.approve(p.key, { approver: p.approver, actor: actorOf(c) }));
+r('getClaim', async (p, c, { svc }) => ({ ...(await svc.getClaim(p.key)), me: actorOf(c) }));
+rw('saveClaim', async (p, c, { svc }) => svc.updateClaim(p.claim, actorOf(c)));
+rw('approveClaim', async (p, c, { svc }) => svc.approve(p.key, { approver: p.approver, note: p.note, actor: actorOf(c) }));
+rw('requestApproval', async (p, c, { svc }) => svc.requestApproval(p.key, { note: p.note, actor: actorOf(c) }));
+rw('rejectClaim', async (p, c, { svc }) => svc.reject(p.key, { note: p.note, actor: actorOf(c) }));
+rw('proposeClaim', async (p, c, { svc }) => svc.propose({ text: p.text, evidenceUrl: p.evidenceUrl, rationale: p.rationale, actor: actorOf(c), requestApproval: true }));
+r('getAudit', async (p, c, { svc }) => ({ events: await svc.auditLog({ claimKey: p.claimKey, limit: p.limit }), me: actorOf(c) }));
+r('exportAudit', async (p, c, { svc }) => svc.exportAudit(actorOf(c)));
 rw('setStatus', async (p, c, { store }) => store.setStatus(p.key, p.status, p.reason, actorOf(c)));
 rw('retireClaim', async (p, c, { store }) => store.setStatus(p.key, 'retired', p.reason || 'retired', actorOf(c)));
 r('check', async (p, c, { svc }) => svc.check({ text: p.text, channel: p.channel }));
@@ -147,6 +153,10 @@ rw('seedEvidencePage', async (p, c, { svc }) => svc.seedEvidencePage(actorOf(c))
 rw('resetDemo', async (p, c, { store, svc }) => {
   const actor = actorOf(c) || 'demo';
   await store.seed(LUMORA_CLAIMS, actor);
+  // Claims added while trying the app (proposals, imports) go, so the demo starts from the same 25.
+  const keep = new Set(LUMORA_CLAIMS.map((x) => x.key));
+  for (const extra of (await store.listClaims()).filter((x) => !keep.has(x.key))) await store.deleteClaim(extra.key);
+  await store.saveSettings({ separationOfDuties: true });
   const cleared = await store.clearUsages();
   const evidence = await svc.seedEvidencePage(actor, { restore: true });
   const pub = await svc.recordPublication({

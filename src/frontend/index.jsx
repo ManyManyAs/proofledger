@@ -2,14 +2,14 @@ import React, { useEffect, useState, useCallback } from 'react';
 import ForgeReconciler, {
   Badge, Box, Button, ButtonGroup, DynamicTable, Heading, Inline, Lozenge, Modal, ModalBody, ModalFooter,
   ModalHeader, ModalTitle, ModalTransition, SectionMessage, Select, Spinner, Stack, Strong, Tab, TabList,
-  TabPanel, Tabs, Text, TextArea, Textfield, Toggle, Label, EmptyState, Link, xcss,
+  TabPanel, Tabs, Text, TextArea, Textfield, Toggle, Label, EmptyState, Link, User, xcss,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
-const STATUS_APPEARANCE = { approved: 'success', stale: 'removed', expired: 'moved', draft: 'new', retired: 'default' };
+const STATUS_APPEARANCE = { approved: 'success', pending: 'inprogress', stale: 'removed', expired: 'moved', draft: 'new', retired: 'default' };
 const VERDICT_APPEARANCE = {
   APPROVED: 'success', APPROVED_CHANNEL_MISMATCH: 'moved', NEEDS_QUALIFIER: 'moved', NUMBER_MISMATCH: 'moved',
-  UNREGISTERED: 'inprogress', STALE: 'removed', EXPIRED: 'removed', PROHIBITED: 'removed',
+  NEEDS_REVIEW: 'new', UNREGISTERED: 'inprogress', STALE: 'removed', EXPIRED: 'removed', PROHIBITED: 'removed',
 };
 const RESULT_APPEARANCE = { PASS: 'success', FIX: 'warning', BLOCKED: 'error' };
 const CHANNELS = ['web', 'sales', 'social', 'pr', 'docs', 'email'];
@@ -38,6 +38,13 @@ function useInvoke() {
 }
 
 function fmtDate(iso) { return iso ? String(iso).slice(0, 10) : '-'; }
+function fmtTime(iso) { return iso ? String(iso).slice(0, 16).replace('T', ' ') : '-'; }
+
+// Atlassian account IDs render as the person; system actors as plain text.
+function Who({ id }) {
+  if (id && /^[\w:-]{20,}$/.test(id)) return <User accountId={id} />;
+  return <Text>{id || 'system'}</Text>;
+}
 
 // ---------------- Register ----------------
 
@@ -74,7 +81,7 @@ function RegisterTab({ claims, reload, onOpen, call }) {
   return (
     <Stack space="space.200">
       <Inline space="space.100" alignBlock="center" shouldWrap>
-        {['all', 'approved', 'stale', 'expired', 'draft', 'retired'].map((s) => (
+        {['all', 'approved', 'pending', 'stale', 'expired', 'draft', 'retired'].map((s) => (
           <Button key={s} appearance={filter === s ? 'primary' : 'default'} onClick={() => setFilter(s)}>
             {s} {s === 'all' ? claims.length : counts[s] || 0}
           </Button>
@@ -97,9 +104,15 @@ function CheckTab({ call, onOpen }) {
   const [fixed, setFixed] = useState(null);
   const [busy, setBusy] = useState(false);
   const [recorded, setRecorded] = useState(null);
+  const [proposed, setProposed] = useState({});
+
+  const propose = async (f, i) => {
+    const r = await call('proposeClaim', { text: f.text.replace(/[.!]+$/, ''), rationale: `From a copy check: ${f.why}` });
+    setProposed({ ...proposed, [i]: r });
+  };
 
   const run = async () => {
-    setBusy(true); setFixed(null); setRecorded(null);
+    setBusy(true); setFixed(null); setRecorded(null); setProposed({});
     try { setResult(await call('check', { text, channel: channel && channel.value })); } finally { setBusy(false); }
   };
   const fix = async () => {
@@ -114,16 +127,22 @@ function CheckTab({ call, onOpen }) {
   const rows = (result ? result.findings : []).map((f, i) => ({
     key: `f${i}`,
     cells: [
-      { key: 'v', content: <Stack space="space.050"><Lozenge appearance={VERDICT_APPEARANCE[f.verdict]}>{f.verdict.replace(/_/g, ' ')}</Lozenge>{f.claimKey ? <Button appearance="subtle" spacing="compact" onClick={() => onOpen(f.claimKey)}>{f.claimKey}</Button> : null}</Stack> },
+      { key: 'v', content: <Stack space="space.050"><Lozenge appearance={VERDICT_APPEARANCE[f.verdict]}>{f.verdict.replace(/_/g, ' ')}</Lozenge>{f.claimKey ? <Button appearance="subtle" spacing="compact" onClick={() => onOpen(f.claimKey)}>{f.claimKey}</Button> : null}<Text size="small">{f.confidence || 'medium'} confidence</Text></Stack> },
       { key: 't', content: <Text>{f.text}</Text> },
       { key: 'w', content: <Text>{f.why}</Text> },
-      { key: 's', content: <Text>{f.suggestedText || '-'}</Text> },
+      {
+        key: 's',
+        content: ['UNREGISTERED', 'NEEDS_REVIEW'].includes(f.verdict) ? (
+          proposed[i] ? <Text size="small">{proposed[i].message}</Text>
+            : <Stack space="space.050"><Text>{f.suggestedText || '-'}</Text><Button spacing="compact" onClick={() => propose(f, i)}>Propose as a claim</Button></Stack>
+        ) : <Text>{f.suggestedText || '-'}</Text>,
+      },
     ],
   }));
 
   return (
     <Stack space="space.200">
-      <Text>Paste marketing, sales or docs copy. ProofLedger checks every objective claim against the approved register.</Text>
+      <Text>Paste marketing, sales or docs copy. ProofLedger flags the claims it recognises and judges them against the approved register. When a sentence is only close to a claim, it says so and leaves the call to a person.</Text>
       <TextArea value={text} onChange={(e) => setText(e.target.value)} resize="vertical" minimumRows={6} />
       <Inline space="space.100" alignBlock="center">
         <Box xcss={xcss({ width: '180px' })}>
@@ -137,6 +156,7 @@ function CheckTab({ call, onOpen }) {
       {result ? (
         <SectionMessage appearance={RESULT_APPEARANCE[result.status]} title={`${result.status}`}>
           <Text>{result.summary}</Text>
+          {result.needsReview ? <Text>Sentences marked NEEDS REVIEW are not rewritten automatically. Open the nearest claim to decide, or propose the sentence as a new claim for an approver.</Text> : null}
         </SectionMessage>
       ) : null}
       {result && result.findings.length ? <DynamicTable head={head} rows={rows} /> : null}
@@ -196,6 +216,76 @@ function RecallTab({ call, onOpen, refreshKey }) {
   );
 }
 
+// ---------------- Approvals ----------------
+
+function ApprovalsTab({ claims, onOpen }) {
+  const queue = claims.filter((c) => c.status === 'pending')
+    .sort((a, b) => String((a.approvalRequest || {}).at).localeCompare(String((b.approvalRequest || {}).at)));
+  if (!queue.length) {
+    return <EmptyState header="Nothing waiting for approval" description="Claims sent for approval appear here. An approver signs off on the exact wording and the evidence behind it, once. After that every team can reuse the claim without asking again." />;
+  }
+  const head = { cells: ['Key', 'Wording to approve', 'Requested', 'By', 'Why'].map((h) => ({ key: h, content: h })) };
+  const rows = queue.map((c) => ({
+    key: c.key,
+    cells: [
+      { key: 'k', content: <Button appearance="subtle" onClick={() => onOpen(c.key)}>{c.key}</Button> },
+      { key: 'w', content: <Text>{c.canonical}</Text> },
+      { key: 'r', content: <Text>{fmtTime((c.approvalRequest || {}).at)}</Text> },
+      { key: 'b', content: <Who id={(c.approvalRequest || {}).by} /> },
+      { key: 'n', content: <Text>{(c.approvalRequest || {}).note || '-'}</Text> },
+    ],
+  }));
+  return (
+    <Stack space="space.200">
+      <Text>Open a claim to check its evidence, then approve it or reject it with a reason. The approval records who signed off, when, on which wording and which version of the evidence.</Text>
+      <DynamicTable head={head} rows={rows} rowsPerPage={20} />
+    </Stack>
+  );
+}
+
+// ---------------- Audit ----------------
+
+function AuditTab({ call, onOpen, refreshKey }) {
+  const [events, setEvents] = useState(null);
+  const [q, setQ] = useState('');
+  const [msg, setMsg] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { call('getAudit', { limit: 300 }).then((r) => setEvents(r.events)).catch(() => setEvents([])); }, [refreshKey]);
+  if (!events) return <Spinner />;
+  const shown = events.filter((e) => !q || `${e.claimKey} ${e.type} ${e.detail}`.toLowerCase().includes(q.toLowerCase()));
+  const head = { cells: ['When (UTC)', 'Claim', 'Event', 'By', 'Detail'].map((h) => ({ key: h, content: h })) };
+  const rows = shown.map((e, i) => ({
+    key: `a${i}`,
+    cells: [
+      { key: 'w', content: <Text>{fmtTime(e.at)}</Text> },
+      { key: 'c', content: e.claimKey && e.claimKey.startsWith('CLM-') ? <Button appearance="subtle" spacing="compact" onClick={() => onOpen(e.claimKey)}>{e.claimKey}</Button> : <Text>{e.claimKey}</Text> },
+      { key: 't', content: <Lozenge appearance={e.type.startsWith('approval:rejected') || e.type === 'status:stale' ? 'removed' : e.type === 'status:approved' ? 'success' : e.type.startsWith('approval') ? 'inprogress' : 'default'}>{e.type}</Lozenge> },
+      { key: 'b', content: <Who id={e.actor} /> },
+      { key: 'd', content: <Text>{e.detail}</Text> },
+    ],
+  }));
+  return (
+    <Stack space="space.200">
+      <Text>Every change to every claim: who proposed it, who approved which wording on which evidence, when evidence changed and what was recalled. Approvers cannot approve their own requests.</Text>
+      <Inline space="space.100" alignBlock="center">
+        <Box xcss={xcss({ width: '320px' })}><Textfield placeholder="Filter by claim, event or text" value={q} onChange={(e) => setQ(e.target.value)} /></Box>
+        <Button isDisabled={busy} onClick={async () => {
+          setBusy(true);
+          try { const r = await call('exportAudit', {}); setMsg(r); } finally { setBusy(false); }
+        }}>Export to Confluence</Button>
+        {busy ? <Spinner size="small" /> : null}
+      </Inline>
+      {msg ? (
+        <SectionMessage appearance="confirmation">
+          <Text>Exported {msg.events} events to "{msg.page.title}".</Text>
+          {msg.page.url ? <Link href={msg.page.url} openNewTab>Open the page</Link> : null}
+        </SectionMessage>
+      ) : null}
+      <DynamicTable head={head} rows={rows} rowsPerPage={25} emptyView="No events yet" />
+    </Stack>
+  );
+}
+
 // ---------------- Settings ----------------
 
 function SettingsTab({ call, reload }) {
@@ -238,6 +328,10 @@ function SettingsTab({ call, reload }) {
           <Toggle id="block-unreg" isChecked={!!s.blockOnUnregistered} onChange={() => save({ blockOnUnregistered: !s.blockOnUnregistered })} />
           <Label labelFor="block-unreg">Treat unregistered claims as BLOCKED (strict mode)</Label>
         </Inline>
+        <Inline space="space.100" alignBlock="center">
+          <Toggle id="sod" isChecked={s.separationOfDuties !== false} onChange={() => save({ separationOfDuties: s.separationOfDuties === false })} />
+          <Label labelFor="sod">Two-person rule: whoever drafts or requests a claim cannot approve it</Label>
+        </Inline>
       </Stack>
       <Stack space="space.100">
         <Heading size="small">Confluence mirror</Heading>
@@ -261,7 +355,17 @@ function SettingsTab({ call, reload }) {
 function ClaimModal({ claimKey, onClose, call, reload }) {
   const [data, setData] = useState(null);
   const [edit, setEdit] = useState(null);
-  const load = () => call('getClaim', { key: claimKey }).then((d) => { setData(d); setEdit(null); });
+  const [history, setHistory] = useState([]);
+  const [note, setNote] = useState('');
+  const [msg, setMsg] = useState(null);
+  const load = () => Promise.all([
+    call('getClaim', { key: claimKey }),
+    call('getAudit', { claimKey, limit: 12 }),
+  ]).then(([d, a]) => { setData(d); setHistory(a.events); setEdit(null); setNote(''); });
+  const act = async (name, payload) => {
+    setMsg(null);
+    try { await call(name, { key: c.key, note: note || null, ...payload }); await load(); reload(); } catch (e) { setMsg(String(e.message || e)); }
+  };
   useEffect(() => { load(); }, [claimKey]);
 
   const c = data && data.claim;
@@ -325,16 +429,56 @@ function ClaimModal({ claimKey, onClose, call, reload }) {
               <Text><Strong>Prohibited:</Strong> {(c.prohibitedVariants || []).map((v) => (typeof v === 'string' ? v : v.text)).join(' | ') || '-'}</Text>
               {c.requiredQualifier ? <Text><Strong>Must include:</Strong> {c.requiredQualifier}</Text> : null}
               <Text><Strong>Channels:</Strong> {c.channels && c.channels.length ? c.channels.join(', ') : 'any'}</Text>
-              <Text><Strong>Published in:</Strong> {data.usages.length} place(s)</Text>
+              <Text><Strong>Published in:</Strong> {data.usages.length} recorded place(s)</Text>
+              {c.status === 'pending' && c.approvalRequest ? (
+                <SectionMessage appearance="information" title="Waiting for approval">
+                  <Inline space="space.050" alignBlock="center"><Text>Requested {fmtTime(c.approvalRequest.at)} by</Text><Who id={c.approvalRequest.by} /></Inline>
+                  {c.approvalRequest.note ? <Text>{c.approvalRequest.note}</Text> : null}
+                </SectionMessage>
+              ) : null}
+              {c.status === 'draft' && c.rejection ? (
+                <SectionMessage appearance="warning" title="Rejected">
+                  <Inline space="space.050" alignBlock="center"><Text>{fmtTime(c.rejection.at)} by</Text><Who id={c.rejection.by} /></Inline>
+                  <Text>{c.rejection.note}</Text>
+                </SectionMessage>
+              ) : null}
+              {c.approval ? (
+                <Box xcss={card}>
+                  <Stack space="space.075">
+                    <Heading size="xsmall">Approval record</Heading>
+                    <Inline space="space.050" alignBlock="center" shouldWrap>
+                      <Text>Approved {fmtTime(c.approval.at)} UTC by</Text><Who id={c.approval.by} />
+                      {c.approval.name ? <Text>({c.approval.name})</Text> : null}
+                    </Inline>
+                    <Text><Strong>Wording signed off:</Strong> "{c.approval.wording}"</Text>
+                    {c.approval.evidence ? <Text><Strong>Evidence at approval:</Strong> {[c.approval.evidence.label, c.approval.evidence.version ? `v${c.approval.evidence.version}` : null, c.approval.evidence.jiraVersion ? `release ${c.approval.evidence.jiraVersion}` : null, c.approval.evidence.url].filter(Boolean).join(', ')}{c.approval.evidence.quote ? `: "${c.approval.evidence.quote}"` : ''}</Text> : null}
+                    {c.approval.replaced ? <Text><Strong>Re-approved after:</Strong> {c.approval.replaced}</Text> : null}
+                    {c.approval.note ? <Text><Strong>Note:</Strong> {c.approval.note}</Text> : null}
+                  </Stack>
+                </Box>
+              ) : null}
               <Heading size="xsmall">History</Heading>
-              {data.events.slice(0, 8).map((e, i) => <Text key={i} size="small">{e.at.slice(0, 16).replace('T', ' ')} | {e.type}{e.data && e.data.reason ? ` | ${e.data.reason}` : ''}</Text>)}
+              {history.map((e, i) => (
+                <Inline key={i} space="space.050" alignBlock="center" shouldWrap>
+                  <Text size="small">{fmtTime(e.at)} | {e.type} |</Text><Who id={e.actor} /><Text size="small">{e.detail}</Text>
+                </Inline>
+              ))}
+              {['pending', 'stale', 'draft'].includes(c.status) ? (
+                <Stack space="space.050">
+                  <Label labelFor="anote">{c.status === 'draft' ? 'Note for the approver' : 'Approval note (kept in the audit log)'}</Label>
+                  <Textfield id="anote" value={note} onChange={(e) => setNote(e.target.value)} placeholder={c.status === 'draft' ? 'What should the approver check?' : 'What did you check?'} />
+                </Stack>
+              ) : null}
+              {msg ? <SectionMessage appearance="warning"><Text>{msg}</Text></SectionMessage> : null}
             </Stack>
           )}
         </ModalBody>
         <ModalFooter>
           {c && !edit ? (
             <ButtonGroup>
-              {c.status !== 'approved' ? <Button appearance="primary" onClick={async () => { await call('approveClaim', { key: c.key }); await load(); reload(); }}>{c.status === 'stale' ? 'Re-approve' : 'Approve'}</Button> : null}
+              {c.status === 'draft' ? <Button appearance="primary" onClick={() => act('requestApproval')}>Send for approval</Button> : null}
+              {['pending', 'stale', 'expired'].includes(c.status) ? <Button appearance="primary" onClick={() => act('approveClaim')}>{c.status === 'pending' ? 'Approve' : 'Re-approve'}</Button> : null}
+              {c.status === 'pending' ? <Button appearance="warning" isDisabled={!note.trim()} onClick={() => act('rejectClaim')}>Reject</Button> : null}
               {c.evidence && c.evidence.pageId ? <Button onClick={async () => { await call('recheckEvidence', { pageId: c.evidence.pageId }); await load(); reload(); }}>Re-check evidence</Button> : null}
               <Button onClick={() => setEdit({
                 canonical: c.canonical, aliases: (c.aliases || []).join('\n'),
@@ -370,6 +514,7 @@ function App() {
   useEffect(() => { reload(); }, []);
 
   const stale = claims ? claims.filter((c) => c.status === 'stale' || c.status === 'expired').length : 0;
+  const pending = claims ? claims.filter((c) => c.status === 'pending').length : 0;
 
   return (
     <Stack space="space.200">
@@ -384,11 +529,15 @@ function App() {
             <Tab>Register ({claims.length})</Tab>
             <Tab>Check</Tab>
             <Tab>Recall{stale ? ` (${stale})` : ''}</Tab>
+            <Tab>Approvals{pending ? ` (${pending})` : ''}</Tab>
+            <Tab>Audit</Tab>
             <Tab>Settings</Tab>
           </TabList>
           <TabPanel><Box xcss={xcss({ paddingTop: 'space.200', width: '100%' })}><RegisterTab claims={claims} reload={reload} onOpen={setOpen} call={call} /></Box></TabPanel>
           <TabPanel><Box xcss={xcss({ paddingTop: 'space.200', width: '100%' })}><CheckTab call={call} onOpen={setOpen} /></Box></TabPanel>
           <TabPanel><Box xcss={xcss({ paddingTop: 'space.200', width: '100%' })}><RecallTab call={call} onOpen={setOpen} refreshKey={tick} /></Box></TabPanel>
+          <TabPanel><Box xcss={xcss({ paddingTop: 'space.200', width: '100%' })}><ApprovalsTab claims={claims} onOpen={setOpen} /></Box></TabPanel>
+          <TabPanel><Box xcss={xcss({ paddingTop: 'space.200', width: '100%' })}><AuditTab call={call} onOpen={setOpen} refreshKey={tick} /></Box></TabPanel>
           <TabPanel><Box xcss={xcss({ paddingTop: 'space.200', width: '100%' })}><SettingsTab call={call} reload={reload} /></Box></TabPanel>
         </Tabs>
       )}

@@ -254,6 +254,34 @@ describe('document level', () => {
     expect(r[0].claim.key).toBe('CLM-1');
   });
 
+  it('near miss goes to a person instead of a guess', () => {
+    const res = run('Lumora Pay has a PCI attestation.');
+    expect(res.findings[0].verdict).toBe('NEEDS_REVIEW');
+    expect(res.findings[0].claimKey).toBe('CLM-3');
+    expect(res.findings[0].confidence).toBe('low');
+    expect(res.findings[0].suggestedText).toBeNull();
+    expect(res.status).toBe('FIX');
+    expect(res.needsReview).toBe(1);
+    expect(res.summary).toMatch(/need a person/);
+  });
+
+  it('vague speed claim near a numeric claim needs review', () => {
+    expect(first('Lumora reconciles payouts faster than ever before.').verdict).toBe('NEEDS_REVIEW');
+  });
+
+  it('every finding carries a confidence', () => {
+    const res = run('Lumora Pay is SOC 2 certified. Lumora Pay has a SOC 2 Type II report. We are ISO 9001 certified.');
+    expect(res.findings.map((f) => f.confidence)).toEqual(['high', 'high', 'medium']);
+  });
+
+  it('no far-off replacement for an unrelated claim', () => {
+    expect(first('Lumora Pay is FedRAMP authorized.').suggestedText).toBeNull();
+  });
+
+  it('a clean pass does not claim completeness', () => {
+    expect(run('We love our customers.').summary).toMatch(/a person still owns the final read/);
+  });
+
   it('unregistered suggests nearest claim when close', () => {
     const res = run('Lumora Pay is SOC 2 Type I audited.');
     expect(res.findings.length).toBeGreaterThan(0);

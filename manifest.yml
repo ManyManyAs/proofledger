@@ -29,6 +29,9 @@ modules:
            string in extracted_claims. Ask which channel (web, sales, social, pr, docs, email) if it matters.
         2. Report the status (PASS, FIX or BLOCKED) first, then each finding with its verdict, the reason, and the
            approved wording. Never soften a BLOCKED result.
+           A NEEDS_REVIEW finding means the sentence is close to a registered claim but not a confident match:
+           say a person must decide, name the nearest claim, and do not rewrite it yourself. A PASS only covers
+           the claims ProofLedger recognised; do not tell the user the copy is risk free.
         3. If the user asks for a fixed version, call fix-copy and present the result. Do not invent claims,
            numbers or certifications that are not in the register. If something important is not registered,
            say so and suggest they propose it in ProofLedger.
@@ -128,13 +131,13 @@ modules:
       function: list-claims-fn
       actionVerb: GET
       description: List claims in the register, optionally filtered by status
-        (approved, stale, expired, draft, retired) or category.
+        (approved, pending, stale, expired, draft, retired) or category.
       inputs:
         status:
           title: Status
           type: string
           required: false
-          description: approved, stale, expired, draft or retired.
+          description: approved, pending (waiting for an approver), stale, expired, draft or retired.
         category:
           title: Category
           type: string
@@ -365,6 +368,8 @@ app:
             type: string
           actor:
             type: string
+          seq:
+            type: integer
           data:
             type: any
         indexes:

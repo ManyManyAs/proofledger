@@ -122,6 +122,8 @@ export function createSnapshotStore(snapshot, { atl } = {}) {
     async claimsByPage(id) { return claims.filter((c) => c.evidence && String(c.evidence.pageId) === String(id)); },
     async claimsByJiraVersion(name) { return claims.filter((c) => c.evidence && c.evidence.jiraVersion === name); },
     async events() { return []; },
+    async allEvents() { return []; },
+    async logEvent() { return null; },
     async usages() { return []; },
     async getSettings() { return { blockOnUnregistered: false, customTerms: [], ...settings }; },
     async saveClaim(claim, actor) {
