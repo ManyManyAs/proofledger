@@ -134,9 +134,11 @@ export function managedTaskKind(issue) {
 }
 
 export async function buildIssueCheck(issue, svc) {
-  const managed = managedTaskKind(issue);
+  let managed = managedTaskKind(issue);
+  const m = managed ? /\b(CLM-\d+)\b/.exec((issue.fields && issue.fields.summary) || '') : null;
+  // A label alone is not enough: anyone can add it. The task must be one ProofLedger opened.
+  if (managed && svc && typeof svc.openedTask === 'function' && !(await svc.openedTask(m && m[1], issue && issue.key))) managed = null;
   if (managed) {
-    const m = /\b(CLM-\d+)\b/.exec((issue.fields && issue.fields.summary) || '');
     return {
       issueKey: (issue && issue.key) || null, status: 'PASS', managed, claimKey: m ? m[1] : null,
       summary: managed === 'recall'
@@ -264,13 +266,17 @@ rw('resetDemo', async (p, c, { store, svc, atl }) => {
   for (const extra of (await store.listClaims()).filter((x) => !keep.has(x.key))) await store.deleteClaim(extra.key);
   await store.saveSettings({ separationOfDuties: true });
   const cleared = await store.clearUsages();
-  const evidence = await svc.seedEvidencePage(actor, { restore: true });
+  // Confluence may not be ready on a fresh site; the register still loads and the warning says why.
+  let evidence = { page: null, pinned: [] }, warning = null;
+  try { evidence = await svc.seedEvidencePage(actor, { restore: true }); } catch (e) {
+    warning = `The evidence page could not be created in Confluence (${(e && e.message) || 'unknown error'}). Install ProofLedger on Confluence, then press Reset demo again.`;
+  }
   const pub = await svc.recordPublication({
     text: 'Lumora Pay has a SOC 2 Type II report. Customer data is encrypted at rest with AES-256 and in transit with TLS 1.2+.',
     channel: 'web', url: 'https://lumora.example/security', title: 'Security page', actor,
   });
   const demoTask = await ensureDemoTask(store, atl);
-  return { claims: seeded.length, cleared, page: evidence.page, pinned: evidence.pinned, publication: pub.claimKeys, demoTask };
+  return { claims: seeded.length, cleared, page: evidence.page, pinned: evidence.pinned, publication: pub.claimKeys, demoTask, warning };
 });
 r('getOverview', async (p, c, { svc }) => svc.overview());
 // Demo: remove a pinned sentence from the seeded evidence page and run the cascade now.
@@ -401,6 +407,7 @@ export async function bylineProps(payload, context) {
     if (!id) return { title: 'ProofLedger' };
     const r = await svc.checkPage(String(id));
     if (!r) return { title: 'ProofLedger' };
+    if (r.managed) return { title: 'Maintained by ProofLedger', tooltip: 'ProofLedger writes this page; its wording is not checked' };
     if (r.evidenceFor.length) {
       return { title: `Evidence for ${r.evidenceFor.length} claim${r.evidenceFor.length > 1 ? 's' : ''}`, tooltip: 'Edits to quoted sentences will mark these claims stale' };
     }

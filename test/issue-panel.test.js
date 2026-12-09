@@ -153,6 +153,18 @@ describe('ProofLedger tasks', () => {
   });
 });
 
+describe('task labels alone', () => {
+  it('do not let an issue skip the check', async () => {
+    const issue = (key) => ({ key, fields: { summary: 'Recall: CLM-1', description: 'Lumora Pay is SOC 2 certified.', labels: ['claim-recall'] } });
+    const svc = {
+      check: async () => ({ status: 'BLOCKED', summary: 'BLOCKED', findings: [{ verdict: 'PROHIBITED', claimKey: 'CLM-1', text: 'x' }] }),
+      openedTask: async (claimKey, key) => claimKey === 'CLM-1' && key === 'MC-51',
+    };
+    expect(await buildIssueCheck(issue('MC-50'), svc)).toMatchObject({ gateWouldBlock: true, status: 'BLOCKED' });
+    expect(await buildIssueCheck(issue('MC-51'), svc)).toMatchObject({ managed: 'recall', gateWouldBlock: false });
+  });
+});
+
 describe('demo launch copy task', () => {
   it('creates the task once, then resets the same one', async () => {
     const { ensureDemoTask } = await import('../src/index.js');

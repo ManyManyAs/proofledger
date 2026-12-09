@@ -4,6 +4,7 @@ import { findRiskTerms } from './engine/lexicon.js';
 import { splitSentences, containsNormalized } from './engine/normalize.js';
 import { htmlToText, quoteStillPresent, macroClaimKeys, macroFinding } from './cascade.js';
 import { newestFirst } from './store/store.js';
+import { REGISTER_TITLE } from './snapshot.js';
 
 const MAX_FINDINGS = 25;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -286,7 +287,7 @@ export function createService({ store, atl }) {
         evidence: evidenceSnapshot(c.evidence),
         replaced: prev === 'stale' && c.evidence ? c.evidence.staleReason || null : null,
       };
-      c.approver = approver || c.approver || actor || null;
+      c.approver = approver || actor || null;
       c.status = 'approved';
       c.approval = record;
       delete c.approvalRequest;
@@ -322,6 +323,13 @@ export function createService({ store, atl }) {
         return store.saveClaim(c, actor, 'approval:voided', { changed });
       }
       return store.saveClaim({ ...prev, ...claim, status: prev.status }, actor, 'updated', changed.length ? { changed } : {});
+    },
+
+    // True when ProofLedger itself opened this Jira issue as a recall or renewal task for the claim.
+    async openedTask(claimKey, issueKey) {
+      if (!claimKey || !issueKey) return false;
+      const rows = await store.events(String(claimKey).toUpperCase()).catch(() => []);
+      return rows.some((e) => (e.type === 'recall:opened' || e.type === 'renewal:opened') && e.data && e.data.issueKey === issueKey);
     },
 
     // Everything that happened to every claim, newest first: the record a regulator or auditor asks for.
@@ -397,6 +405,10 @@ export function createService({ store, atl }) {
     async checkPage(pageId) {
       const page = await atl.getPage(pageId);
       if (!page) return null;
+      // Pages ProofLedger writes itself list stale and retired wording on purpose: do not judge them.
+      if (page.title === REGISTER_TITLE || String(page.title || '').startsWith('ProofLedger audit log')) {
+        return { page: { id: page.id, title: page.title }, result: { status: 'PASS', summary: 'Maintained by ProofLedger', findings: [] }, evidenceFor: [], managed: true };
+      }
       let res = await svc.check({ text: htmlToText(page.body) });
       // "ProofLedger claim" macros render their wording at view time, so judge their claims directly.
       const macroKeys = macroClaimKeys(page.body);

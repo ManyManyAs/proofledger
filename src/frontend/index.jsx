@@ -33,12 +33,12 @@ function ClaimText({ claim, onOpen }) {
 function DemoSetup({ call, reload }) {
   const { busy, run } = useMutation(call);
   const setup = async () => {
-    const r = await run('resetDemo', {}, { success: (res) => ({ title: 'Lumora Pay demo is ready', description: demoSetupMessage(res) }) });
-    if (r != null) reload();
+    await run('resetDemo', {}, { success: (res) => ({ title: 'Lumora Pay demo is ready', description: demoSetupMessage(res) }) });
+    reload();
   };
   const loadOnly = async () => {
-    const r = await run('loadDemo', {}, { success: (res) => `Loaded ${res.loaded} demo claims` });
-    if (r != null) reload();
+    await run('loadDemo', {}, { success: (res) => `Loaded ${res.loaded} demo claims` });
+    reload();
   };
   return (
     <EmptyState

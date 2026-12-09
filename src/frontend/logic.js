@@ -321,3 +321,10 @@ export function errorText(e) {
   const m = e && (e.message || e.error) ? (e.message || e.error) : String(e || 'Unknown error');
   return String(m).replace(/^Error:\s*/, '');
 }
+
+// Toast text after the demo is set up; a Confluence problem replaces the "evidence page ready" part.
+export function demoSetupMessage(r) {
+  if (!r) return '';
+  const page = r.warning ? '' : `, evidence page ready${r.pinned && r.pinned.length ? ` (backs ${r.pinned.join(', ')})` : ''}`;
+  return `${r.claims} claims loaded${page}, sample publication recorded${r.demoTask ? `, launch copy task ${r.demoTask} ready for the Claims check panel` : ''}.${r.warning ? ` ${r.warning}` : ''}`;
+}

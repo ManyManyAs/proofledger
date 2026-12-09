@@ -25,6 +25,16 @@ function Byline() {
   if (!pageId) return <Text>Save the page to check claims.</Text>;
   if (err) return <SectionMessage appearance="warning" title="Could not check this page"><Text>{err}</Text></SectionMessage>;
   if (data === undefined) return <Spinner />;
+  if (data && data.managed) {
+    return (
+      <Stack space="space.100">
+        <SectionMessage appearance="information" title="Maintained by ProofLedger">
+          <Text>ProofLedger writes this page from the register. It lists stale and retired wording on purpose, so its text is not checked.</Text>
+        </SectionMessage>
+        {appUrl ? <Link href={appUrl} openNewTab>Open in ProofLedger</Link> : null}
+      </Stack>
+    );
+  }
   const sum = bylineSummary(data);
   if (!sum) return <Text>This page could not be read. Save it and open it again to check claims.</Text>;
 

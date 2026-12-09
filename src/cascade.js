@@ -242,9 +242,13 @@ export function createCascade({ store, atl, log = () => {} }) {
         const t = new Date(c.expiresAt).getTime();
         if (!(t > now.getTime() && t <= horizon)) continue;
         const events = await store.events(c.key);
-        // One task per expiry date. A note logged before a recall project was set does not block the task.
-        const done = events.some((e) => e.type === 'renewal:opened' && e.data && e.data.expiresAt === c.expiresAt
-          && (e.data.issueKey || !settings.recallProjectKey));
+        // One task per expiry date, and at most one per lead window (a demo reset shifts the date).
+        // A note logged before a recall project was set does not block the task.
+        const day = String(c.expiresAt).slice(0, 10);
+        const since = now.getTime() - lead * DAY_MS;
+        const done = events.some((e) => e.type === 'renewal:opened' && e.data
+          && (e.data.issueKey || !settings.recallProjectKey)
+          && (String(e.data.expiresAt || '').slice(0, 10) === day || (e.data.issueKey && new Date(e.at).getTime() > since)));
         if (done) continue;
         const days = Math.ceil((t - now.getTime()) / DAY_MS);
         const res = { claimKey: c.key, expiresAt: c.expiresAt, days, issueKey: null };
