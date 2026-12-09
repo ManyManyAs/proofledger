@@ -9,7 +9,7 @@ function Timeline({ call, claimKey, refreshKey }) {
   const [steps, setSteps] = useState(null);
   useEffect(() => {
     let alive = true;
-    call('getAudit', { claimKey, limit: 20 }, { quiet: true })
+    call('getAudit', { claimKey, limit: 60 }, { quiet: true })
       .then((r) => { if (alive) setSteps(timeline((r && r.events) || [])); })
       .catch(() => { if (alive) setSteps([]); });
     return () => { alive = false; };

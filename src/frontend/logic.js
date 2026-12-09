@@ -237,10 +237,17 @@ export function eventLabel(type) {
   return map[t] || t.replace(/[:_]/g, ' ');
 }
 
-// Oldest to newest, last few only, for a compact timeline.
+// Oldest to newest, last few only, for a compact timeline. Repeated steps (for example every demo
+// reset re-importing a claim) collapse to their latest occurrence, and routine checks are left out.
+const QUIET_EVENTS = new Set(['evidence:checked', 'evidence:unreadable', 'updated']);
 export function timeline(events, max = 6) {
-  const list = [...(events || [])].sort((a, b) => String(a.at).localeCompare(String(b.at)) || (a.seq || 0) - (b.seq || 0));
-  return list.slice(-max).map((e) => ({ at: e.at, label: eventLabel(e.type), appearance: eventAppearance(e.type) }));
+  const list = [...(events || [])]
+    .filter((e) => e && !QUIET_EVENTS.has(e.type))
+    .sort((a, b) => String(a.at).localeCompare(String(b.at)) || (a.seq || 0) - (b.seq || 0));
+  const latest = new Map();
+  list.forEach((e, i) => latest.set(e.type, i));
+  const kept = list.filter((e, i) => latest.get(e.type) === i);
+  return kept.slice(-max).map((e) => ({ at: e.at, label: eventLabel(e.type), appearance: eventAppearance(e.type) }));
 }
 
 export const BYLINE_APPEARANCE = { PASS: 'success', FIX: 'moved', BLOCKED: 'removed' };

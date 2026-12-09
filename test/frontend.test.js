@@ -180,6 +180,16 @@ describe('recall timeline', () => {
     expect(t.map((x) => x.label)).toEqual(['approved', 'stale', 'recall opened']);
     expect(t.map((x) => x.appearance)).toEqual(['success', 'removed', 'moved']);
   });
+  it('collapses repeated steps and hides routine checks', () => {
+    const t = timeline([
+      { at: '2026-12-05T10:00:00Z', type: 'imported' },
+      { at: '2026-12-06T10:00:00Z', type: 'imported' },
+      { at: '2026-12-06T11:00:00Z', type: 'evidence:checked' },
+      { at: '2026-12-07T10:00:00Z', type: 'status:stale' },
+      { at: '2026-12-08T10:00:00Z', type: 'imported' },
+    ]);
+    expect(t.map((x) => x.label)).toEqual(['stale', 'imported']);
+  });
   it('colours audit events', () => {
     expect(eventAppearance('approval:rejected')).toBe('removed');
     expect(eventAppearance('approval:requested')).toBe('inprogress');
