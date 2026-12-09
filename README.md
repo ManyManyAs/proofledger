@@ -71,6 +71,7 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 |---|---|
 | ![Overview](docs/overview.png) | ![Check copy](docs/check.png) |
 | ![Claims check panel on a Jira issue](docs/issue-panel.png) | ![Copy search for a stale claim](docs/copy-search.png) |
+| ![Evidence changed on a stale claim](docs/evidence-changed.png) | ![How ProofLedger works](docs/architecture.png) |
 
 ## MCP tools
 
