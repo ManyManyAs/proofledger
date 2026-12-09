@@ -6,12 +6,12 @@ export const STATUS_LABEL = {
 };
 // Chart colour tokens, one per status, so every chart reads the same way.
 export const STATUS_CHART_COLOR = {
-  approved: 'color.chart.green.bold',
-  pending: 'color.chart.blue.bold',
-  draft: 'color.chart.gray.bold',
-  stale: 'color.chart.red.bold',
-  expired: 'color.chart.orange.bold',
-  retired: 'color.chart.gray.bolder',
+  approved: '#22A06B',
+  pending: '#388BFF',
+  draft: '#8590A2',
+  stale: '#E2483D',
+  expired: '#E56910',
+  retired: '#626F86',
 };
 export const CATEGORIES = [
   'certification', 'security', 'privacy', 'performance', 'availability', 'pricing',
@@ -112,7 +112,7 @@ export function categoryBarData(byCategory) {
 }
 
 export function statusPalette(statuses) {
-  return statuses.map((s) => ({ key: statusLabel(s), value: STATUS_CHART_COLOR[s] || 'color.chart.neutral' }));
+  return statuses.map((s) => ({ key: statusLabel(s), value: STATUS_CHART_COLOR[s] || '#B3B9C4' }));
 }
 
 export function daysUntil(iso, now = new Date()) {

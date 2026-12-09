@@ -81,9 +81,9 @@ describe('overview charts and tiles', () => {
 
   it('maps every status to a chart colour token', () => {
     const p = statusPalette(['approved', 'stale', 'weird']);
-    expect(p[0]).toEqual({ key: 'Approved', value: 'color.chart.green.bold' });
-    expect(p[1].value).toBe('color.chart.red.bold');
-    expect(p[2].value).toBe('color.chart.neutral');
+    expect(p[0]).toEqual({ key: 'Approved', value: '#22A06B' });
+    expect(p[1].value).toBe('#E2483D');
+    expect(p[2].value).toBe('#B3B9C4');
   });
 
   it('counts days until expiry', () => {
