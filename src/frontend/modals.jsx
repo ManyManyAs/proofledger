@@ -129,7 +129,7 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
           <EvidenceChange call={call} claimKey={c.key} reason={c.evidence.staleReason} refreshKey={c.updatedAt} onRepinned={async () => { await load(); reload(); }} />
         ) : c.evidence && c.evidence.staleReason ? <SectionMessage appearance="error" title="Evidence changed"><Text>{c.evidence.staleReason}</Text></SectionMessage> : null}
         <Text><Strong>Evidence:</Strong> {c.evidence ? `${c.evidence.label || ''}${c.evidence.pageId ? ` (page ${c.evidence.pageId})` : ''}${c.evidence.jiraVersion ? ` (release "${c.evidence.jiraVersion}")` : ''}` || '-' : '-'}</Text>
-        {c.evidence && c.evidence.quote ? <Text><Strong>Pinned quote:</Strong> "{c.evidence.quote}"</Text> : null}
+        {c.evidence && c.evidence.quote && !String(c.evidence.quote).startsWith('jira:version:') ? <Text><Strong>Pinned quote:</Strong> "{c.evidence.quote}"</Text> : null}
         {c.evidence && c.evidence.url ? <Link href={c.evidence.url} openNewTab>Open evidence</Link> : null}
         <Text><Strong>Allowed variants:</Strong> {(c.aliases || []).join(' | ') || '-'}</Text>
         <Text><Strong>Prohibited:</Strong> {(c.prohibitedVariants || []).map((v) => (typeof v === 'string' ? v : v.text)).join(' | ') || '-'}</Text>
