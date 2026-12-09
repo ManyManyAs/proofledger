@@ -58,6 +58,18 @@ function ClaimsCheck() {
   }
   if (!data) return <Spinner />;
 
+  if (data.managed) {
+    return (
+      <Stack space="space.150">
+        <SectionMessage appearance="information" title={data.managed === 'recall' ? `Recall task${data.claimKey ? ` for ${data.claimKey}` : ''}` : `Renewal reminder${data.claimKey ? ` for ${data.claimKey}` : ''}`}>
+          <Text>{data.summary}</Text>
+          <Text>{data.managed === 'recall' ? 'Work through every place listed in the description, then close this task.' : 'Refresh the evidence and re-approve the claim before it expires.'}</Text>
+        </SectionMessage>
+        {appUrl ? <Link href={appUrl} openNewTab>Open ProofLedger</Link> : null}
+      </Stack>
+    );
+  }
+
   const issues = data.findings.filter((f) => f.verdict !== 'APPROVED');
   const approved = data.findings.length - issues.length;
 

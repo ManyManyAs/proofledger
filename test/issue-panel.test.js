@@ -139,3 +139,16 @@ describe('workflow gate', () => {
     expect(await publishGate({})).toEqual({ result: true });
   });
 });
+
+describe('ProofLedger tasks', () => {
+  it('does not judge its own recall and renewal tasks', async () => {
+    const { managedTaskKind, buildIssueCheck } = await import('../src/index.js');
+    const recall = { key: 'MC-9', fields: { summary: 'Recall: CLM-1 is stale. "Lumora Pay is SOC 2 certified"', labels: ['proofledger', 'claim-recall'] } };
+    expect(managedTaskKind(recall)).toBe('recall');
+    expect(managedTaskKind({ fields: { labels: ['claim-renewal'] } })).toBe('renewal');
+    expect(managedTaskKind({ fields: { labels: [] } })).toBe(null);
+    const svc = { check: () => { throw new Error('should not be called'); } };
+    const res = await buildIssueCheck(recall, svc);
+    expect(res).toMatchObject({ status: 'PASS', managed: 'recall', claimKey: 'CLM-1', gateWouldBlock: false, findings: [] });
+  });
+});

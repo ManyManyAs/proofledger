@@ -124,7 +124,27 @@ export function issueText(issue) {
 }
 
 // Checks an issue's copy against the register. Returns what the panel shows and whether the gate would block.
+// Tasks ProofLedger opened itself (recall and renewal) quote the claim on purpose: they are work
+// items about a claim, not copy to publish, so they are not judged.
+export function managedTaskKind(issue) {
+  const labels = (issue && issue.fields && issue.fields.labels) || [];
+  if (labels.includes('claim-recall')) return 'recall';
+  if (labels.includes('claim-renewal')) return 'renewal';
+  return null;
+}
+
 export async function buildIssueCheck(issue, svc) {
+  const managed = managedTaskKind(issue);
+  if (managed) {
+    const m = /\b(CLM-\d+)\b/.exec((issue.fields && issue.fields.summary) || '');
+    return {
+      issueKey: (issue && issue.key) || null, status: 'PASS', managed, claimKey: m ? m[1] : null,
+      summary: managed === 'recall'
+        ? 'This is a ProofLedger recall task. It quotes the claim on purpose, so its text is not checked.'
+        : 'This is a ProofLedger renewal reminder. It quotes the claim on purpose, so its text is not checked.',
+      text: '', findings: [], gateWouldBlock: false,
+    };
+  }
   const text = issueText(issue);
   const res = await svc.check({ text });
   return {
