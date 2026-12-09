@@ -60,10 +60,12 @@ export function overviewFromClaims(claims, now = new Date()) {
       recallIssue: null,
     }))
     .sort((a, b) => String(b.since || '').localeCompare(String(a.since || '')));
-  return { counts, byCategory, expiringSoon, recentStale, openRecalls: recentStale.length, fallback: true };
+  // Recall tasks live in the audit events, which the register does not carry: unknown here.
+  return { counts, byCategory, expiringSoon, recentStale, openRecalls: null, fallback: true };
 }
 
 // Defensive defaults so a partial payload never breaks the screen.
+// openRecalls stays null when it is unknown (browser fallback), so the tile does not guess.
 export function normalizeOverview(ov) {
   const o = ov || {};
   return {
@@ -71,9 +73,15 @@ export function normalizeOverview(ov) {
     byCategory: Array.isArray(o.byCategory) ? o.byCategory : [],
     expiringSoon: Array.isArray(o.expiringSoon) ? o.expiringSoon : [],
     recentStale: Array.isArray(o.recentStale) ? o.recentStale : [],
-    openRecalls: Number(o.openRecalls) || 0,
+    openRecalls: o.openRecalls === null ? null : Number(o.openRecalls) || 0,
     fallback: !!o.fallback,
   };
+}
+
+// Use the getOverview result when it has the expected shape, else compute from the register.
+export function pickOverview(r, claims, now = new Date()) {
+  const ok = r && typeof r === 'object' && r.counts && typeof r.counts === 'object' && Array.isArray(r.byCategory);
+  return normalizeOverview(ok ? { ...r, fallback: false } : overviewFromClaims(claims, now));
 }
 
 export function totalClaims(counts) {
@@ -83,11 +91,15 @@ export function totalClaims(counts) {
 export function kpis(ov) {
   const c = ov.counts || {};
   const attention = (c.stale || 0) + (c.expired || 0);
+  const r = ov.openRecalls;
+  const recalls = r == null
+    ? { key: 'recalls', label: 'Open recalls', value: '-', hint: 'see the Recall tab', tone: 'neutral' }
+    : { key: 'recalls', label: 'Open recalls', value: r, hint: r ? `${r} recall task${r === 1 ? '' : 's'} open` : 'no open recall tasks', tone: r ? 'warning' : 'neutral' };
   return [
     { key: 'approved', label: 'Approved', value: c.approved || 0, hint: 'ready to reuse', tone: 'success' },
     { key: 'attention', label: 'Stale or expired', value: attention, hint: attention ? 'do not publish these' : 'nothing to fix', tone: attention ? 'danger' : 'neutral' },
     { key: 'pending', label: 'Waiting approval', value: c.pending || 0, hint: c.pending ? 'needs a second person' : 'queue is clear', tone: c.pending ? 'information' : 'neutral' },
-    { key: 'recalls', label: 'Open recalls', value: ov.openRecalls || 0, hint: ov.openRecalls ? 'published copy to pull back' : 'no recalls', tone: ov.openRecalls ? 'warning' : 'neutral' },
+    recalls,
   ];
 }
 
@@ -129,6 +141,33 @@ export function approvalBlock({ claim, me, settings }) {
   const requester = claim.approvalRequest && claim.approvalRequest.by;
   if (me === requester || me === claim.createdBy) return 'Two-person rule: someone else must approve this claim.';
   return null;
+}
+
+// getClaim answers { ...claim-or-null, me }, so a deleted claim still comes back truthy without `claim`.
+export const CLAIM_GONE = 'This claim is no longer in the register.';
+export function claimMissing(d) { return !d || !d.claim; }
+
+// Which parts of the claim modal to show. The two-person rule only hides approve and reject.
+const APPROVABLE = ['pending', 'stale', 'expired'];
+export function claimControls({ claim, blocked }) {
+  const s = claim && claim.status;
+  const canApprove = APPROVABLE.includes(s);
+  return {
+    canApprove,
+    canReject: s === 'pending' && !blocked,
+    showBlockedWarning: !!blocked && canApprove,
+    showNote: s === 'draft' || (canApprove && !blocked),
+    showExpiry: s === 'expired' && !blocked,
+  };
+}
+
+// The approver field may hold a typed name or, when none was given, the approving account ID.
+export function approverDisplay(claim) {
+  const c = claim || {};
+  const a = c.approver;
+  if (!a) return { kind: 'name', text: '-' };
+  if ((c.approval && a === c.approval.by) || isAccountId(a)) return { kind: 'user', id: String(a) };
+  return { kind: 'name', text: String(a) };
 }
 
 export function hasEvidence(ev) {

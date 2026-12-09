@@ -5,7 +5,7 @@ import {
 } from '@forge/react';
 import { STATUS_APPEARANCE, fmtDate, openPath, useMutation } from './shared';
 import {
-  categoryBarData, daysUntil, donutData, kpis, normalizeOverview, onboardingSteps, overviewFromClaims,
+  categoryBarData, daysUntil, donutData, kpis, onboardingSteps, pickOverview,
   evidencePage, simulateMessage, statusPalette, STATUS_ORDER, totalClaims,
 } from './logic';
 
@@ -49,8 +49,8 @@ export function OverviewTab({ call, claims, onOpen, refreshKey, reload, goTo }) 
   useEffect(() => {
     let alive = true;
     call('getOverview', {}, { quiet: true })
-      .then((r) => { if (alive) setOv(normalizeOverview(r && r.counts ? r : overviewFromClaims(claims))); })
-      .catch(() => { if (alive) setOv(normalizeOverview(overviewFromClaims(claims))); });
+      .then((r) => { if (alive) setOv(pickOverview(r, claims)); })
+      .catch(() => { if (alive) setOv(pickOverview(null, claims)); });
     return () => { alive = false; };
   }, [refreshKey]);
 

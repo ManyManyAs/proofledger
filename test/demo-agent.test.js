@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { createStore, createMemoryBackend } from '../src/store/store.js';
 import { createService, removeQuote } from '../src/service.js';
 import { createCascade } from '../src/cascade.js';
+import { pickOverview, kpis } from '../src/frontend/logic.js';
 import { LUMORA_CLAIMS, LUMORA_PENDING, DEMO_NOW, DEMO_REQUESTER, demoClaims } from '../src/demo/lumora.js';
 
 function fakeAtl() {
@@ -147,7 +148,12 @@ describe('overview', () => {
     const o = await svc.overview({ now: DEMO_NOW });
     expect(o.total).toBe(26);
     expect(o.byStatus).toMatchObject({ approved: 21, stale: 2, expired: 1, draft: 1, pending: 1 });
-    expect(o.byCategory.certification).toMatchObject({ approved: 4, stale: 1 });
+    // Same shape the Overview tab reads (see overviewFromClaims in src/frontend/logic.js).
+    expect(o.counts).toEqual(o.byStatus);
+    expect(o.fallback).toBe(false);
+    expect(o.byCategory).toContainEqual({ category: 'certification', status: 'approved', n: 4 });
+    expect(o.byCategory).toContainEqual({ category: 'certification', status: 'stale', n: 1 });
+    expect(o.expiringSoon[0]).toMatchObject({ key: 'CLM-16', canonical: expect.any(String), expiresAt: expect.any(String) });
     expect(o.expiringSoon.map((x) => x.claimKey)).toEqual(['CLM-16']);
     expect(o.expiringSoon[0].days).toBe(10);
     expect(o.openRecalls).toBe(0);
@@ -162,6 +168,30 @@ describe('overview', () => {
     expect(after.recentStale[0].recallIssue).toBe('REC-1');
     expect(after.openRecalls).toBe(1);
     expect(after.recalls).toEqual([{ claimKey: 'CLM-1', issueKey: 'REC-1', publications: 0 }]);
+
+    // The UI takes the server numbers, not the browser fallback: recall count and button come through.
+    const ui = pickOverview(after, []);
+    expect(ui.fallback).toBe(false);
+    expect(ui.openRecalls).toBe(1);
+    expect(ui.recentStale[0].recallIssue).toBe('REC-1');
+    expect(kpis(ui).find((k) => k.key === 'recalls')).toMatchObject({ value: 1, hint: '1 recall task open' });
+    // Two stale and one expired claim before the cascade, but only one has a recall task.
+    expect(ui.counts.stale + ui.counts.expired).toBeGreaterThan(ui.openRecalls);
+  });
+});
+
+describe('audit detail for approvals', () => {
+  const ACC = '5b10ac8d82e05b22cc7d4ef5';
+  it('does not print a raw account ID, but keeps a typed approver name', async () => {
+    const c = await store.getClaim('CLM-2');
+    await store.saveClaim({ ...c, approver: ACC }, ACC, 'status:approved', { from: 'stale', approver: ACC, wording: c.canonical });
+    await store.saveClaim({ ...c, approver: 'Dana Kim (Security)' }, ACC, 'status:approved', { from: 'pending', approver: 'Dana Kim (Security)', wording: c.canonical });
+    const rows = (await svc.auditLog({ claimKey: 'CLM-2' })).filter((r) => r.type === 'status:approved');
+    const details = rows.map((r) => r.detail);
+    expect(details.some((d) => d.includes(ACC))).toBe(false);
+    expect(details.some((d) => d.startsWith('Approved (was stale).'))).toBe(true);
+    expect(details.some((d) => d.startsWith('Approved by Dana Kim (Security).'))).toBe(true);
+    expect(rows.every((r) => r.actor === ACC)).toBe(true);
   });
 });
 

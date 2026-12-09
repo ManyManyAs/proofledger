@@ -441,33 +441,41 @@ export function createService({ store, atl }) {
       };
     },
 
-    // Numbers for the Overview tab.
+    // Numbers for the Overview tab. Same shape as overviewFromClaims in src/frontend/logic.js:
+    // counts, byCategory rows { category, status, n }, expiringSoon { key, canonical, expiresAt },
+    // recentStale with recallIssue, and openRecalls = claims with an open recall task.
     async overview({ now } = {}) {
       const t = now ? new Date(now).getTime() : Date.now();
       const all = await register();
-      const byStatus = {};
-      const byCategory = {};
+      const counts = {};
+      const cat = new Map();
       for (const c of all) {
-        const st = c.status || 'draft';
-        const cat = c.category || 'other';
-        byStatus[st] = (byStatus[st] || 0) + 1;
-        byCategory[cat] = byCategory[cat] || {};
-        byCategory[cat][st] = (byCategory[cat][st] || 0) + 1;
+        const st = String(c.status || 'draft').toLowerCase();
+        const k = `${c.category || 'other'}|${st}`;
+        counts[st] = (counts[st] || 0) + 1;
+        cat.set(k, (cat.get(k) || 0) + 1);
       }
+      const byCategory = [...cat.entries()].map(([k, n]) => {
+        const [category, status] = k.split('|');
+        return { category, status, n };
+      });
       const soon = t + 30 * DAY_MS;
       const expiringSoon = all
         .filter((c) => c.status === 'approved' && c.expiresAt)
         .map((c) => ({ c, at: new Date(c.expiresAt).getTime() }))
         .filter(({ at }) => at > t && at <= soon)
         .sort((a, b) => a.at - b.at)
-        .map(({ c, at }) => ({ claimKey: c.key, canonical: c.canonical, expiresAt: c.expiresAt, days: Math.ceil((at - t) / DAY_MS), owner: c.owner || null }));
+        .map(({ c, at }) => ({ key: c.key, claimKey: c.key, canonical: c.canonical, expiresAt: c.expiresAt, days: Math.ceil((at - t) / DAY_MS), owner: c.owner || null }));
       const board = await svc.recallBoard();
       const recentStale = [...board]
         .sort((a, b) => String(b.since || '').localeCompare(String(a.since || '')))
         .slice(0, 5)
         .map((x) => ({ claimKey: x.claimKey, canonical: x.canonical, status: x.status, reason: x.reason, since: x.since || null, recallIssue: x.recallIssue, publications: x.usages.length }));
       const recalls = board.filter((x) => x.recallIssue).map((x) => ({ claimKey: x.claimKey, issueKey: x.recallIssue, publications: x.usages.length }));
-      return { total: all.length, byStatus, byCategory, expiringSoon, recentStale, openRecalls: recalls.length, recalls };
+      return {
+        total: all.length, counts, byStatus: counts, byCategory, expiringSoon, recentStale,
+        openRecalls: recalls.length, recalls, fallback: false,
+      };
     },
 
     // Demo: edit the seeded evidence page the way a security lead would, removing one pinned
@@ -584,16 +592,22 @@ export function materialChanges(prev, next) {
   return out;
 }
 
+// An Atlassian account ID (no spaces, long), as opposed to a human name typed by an approver.
+function looksLikeAccountId(v) { return !!v && /^[\w:-]{20,}$/.test(String(v)); }
+
 function describeEvent(e) {
   const d = e.data || {};
   switch (e.type) {
-    case 'status:approved':
-      return [`Approved${d.approver ? ` by ${d.approver}` : ''}${d.from && d.from !== 'pending' ? ` (was ${d.from})` : ''}.`,
+    case 'status:approved': {
+      // The actor column already shows who approved; only repeat a human name, never a raw ID.
+      const by = d.approver && d.approver !== e.actor && !looksLikeAccountId(d.approver) ? ` by ${d.approver}` : '';
+      return [`Approved${by}${d.from && d.from !== 'pending' ? ` (was ${d.from})` : ''}.`,
         d.wording ? `Wording: "${d.wording}".` : '',
         d.evidence ? `Evidence: ${[d.evidence.label, d.evidence.version ? `v${d.evidence.version}` : null, d.evidence.quote ? `"${d.evidence.quote}"` : null, d.evidence.jiraVersion ? `release ${d.evidence.jiraVersion}` : null].filter(Boolean).join(', ')}.` : '',
         d.staleReason ? `Re-approved after: ${d.staleReason}.` : '',
         d.expiresAt ? `New expiry: ${String(d.expiresAt).slice(0, 10)}.` : '',
         d.note ? `Note: ${d.note}` : ''].filter(Boolean).join(' ');
+    }
     case 'approval:requested': return `Sent for approval${d.note ? `: ${d.note}` : ''}.`;
     case 'approval:rejected': return `Rejected: ${d.note || 'no reason given'}.`;
     case 'approval:voided': return `Approval voided because ${(d.changed || []).join(', ')} changed. Back with the approver.`;

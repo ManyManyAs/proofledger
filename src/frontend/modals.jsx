@@ -2,11 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   Badge, Box, Button, ButtonGroup, DatePicker, ErrorMessage, Heading, HelperMessage, Inline, Label, Link, LoadingButton,
   Lozenge, Modal, ModalBody, ModalFooter, ModalHeader, ModalTitle, ModalTransition, RequiredAsterisk, SectionMessage,
-  Select, Spinner, Stack, Strong, Text, TextArea, Textfield, Tooltip, xcss,
+  Select, Spinner, Stack, Strong, Text, TextArea, Textfield, Tooltip, User, xcss,
 } from '@forge/react';
 import { STATUS_APPEARANCE, CHANNELS, card, fmtDate, fmtTime, useMutation, Who } from './shared';
 import {
-  CATEGORIES, approvalBlock, errorText, isFutureDate, isoFromDate, prettyCategory, proposalPayload, requesterName,
+  CATEGORIES, CLAIM_GONE, approvalBlock, approverDisplay, claimControls, claimMissing, errorText, isFutureDate, isoFromDate, prettyCategory, proposalPayload, requesterName,
   todayPlus, validateProposal,
 } from './logic';
 
@@ -19,6 +19,7 @@ const w260 = xcss({ width: '260px' });
 export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
   const [data, setData] = useState(null);
   const [loadError, setLoadError] = useState(null);
+  const [gone, setGone] = useState(false);
   const [edit, setEdit] = useState(null);
   const [history, setHistory] = useState([]);
   const [note, setNote] = useState('');
@@ -33,9 +34,9 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
         call('getClaim', { key: claimKey }, { quiet: true }),
         call('getAudit', { claimKey, limit: 12 }, { quiet: true }),
       ]);
-      if (!d) throw new Error(`${claimKey} was not found. It may have been removed by a demo reset.`);
+      if (claimMissing(d)) { setData(null); setGone(true); setEdit(null); setLoadError(null); return; }
       setData(d); setHistory((a && a.events) || []); setEdit(null); setNote(''); setRetiring(null);
-      setLoadError(null);
+      setLoadError(null); setGone(false);
     } catch (e) {
       setLoadError(errorText(e));
     }
@@ -65,13 +66,15 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
   }, `${c.key} saved`);
 
   const blocked = c ? approvalBlock({ claim: c, me: data.me, settings }) : null;
+  const ctl = claimControls({ claim: c, blocked });
   const needsExpiry = c && c.status === 'expired';
   const expiryOk = !needsExpiry || isFutureDate(expiry);
   const approveLabel = c && c.status === 'pending' ? 'Approve' : 'Re-approve';
   const approve = () => act('approveClaim', { note: note || null, ...(expiry ? { expiresAt: isoFromDate(expiry) } : {}) }, `${c.key} approved`);
   const reqName = requesterName(c);
+  const approverWho = approverDisplay(c);
 
-  const approveButton = c && ['pending', 'stale', 'expired'].includes(c.status) ? (
+  const approveButton = c && ctl.canApprove ? (
     blocked ? (
       <Tooltip content={blocked}><Button appearance="primary" isDisabled>{approveLabel}</Button></Tooltip>
     ) : (
@@ -81,6 +84,7 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
 
   let body;
   if (loadError) body = <SectionMessage appearance="error" title="Could not open the claim"><Text>{loadError}</Text></SectionMessage>;
+  else if (gone) body = <SectionMessage appearance="information"><Text>{CLAIM_GONE}</Text></SectionMessage>;
   else if (!c) body = <Spinner />;
   else if (edit) {
     body = (
@@ -113,7 +117,10 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
         <Inline space="space.100" shouldWrap alignBlock="center">
           <Lozenge appearance={STATUS_APPEARANCE[c.status]} isBold>{c.status}</Lozenge>
           <Badge>{prettyCategory(c.category)}</Badge>
-          <Text>Approver: {c.approver || '-'}</Text>
+          <Inline space="space.050" alignBlock="center">
+            <Text>Approver:</Text>
+            {approverWho.kind === 'user' ? <User accountId={approverWho.id} /> : <Text>{approverWho.text}</Text>}
+          </Inline>
           <Text>Owner: {c.owner || '-'}</Text>
           <Text>Expires: {fmtDate(c.expiresAt)}</Text>
         </Inline>
@@ -132,7 +139,7 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
             {c.approvalRequest.note ? <Text>{c.approvalRequest.note}</Text> : null}
           </SectionMessage>
         ) : null}
-        {blocked ? <SectionMessage appearance="warning" title="You cannot approve this one"><Text>{blocked} You drafted or requested it, so ask a colleague to open this claim and approve it.</Text></SectionMessage> : null}
+        {ctl.showBlockedWarning ? <SectionMessage appearance="warning" title="You cannot approve this one"><Text>{blocked} You drafted or requested it, so ask a colleague to open this claim and approve it.</Text></SectionMessage> : null}
         {c.status === 'draft' && c.rejection ? (
           <SectionMessage appearance="warning" title="Rejected">
             <Inline space="space.050" alignBlock="center"><Text>{fmtTime(c.rejection.at)} by</Text><Who id={c.rejection.by} name={c.rejection.byName} /></Inline>
@@ -159,7 +166,7 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
             <Text size="small">{fmtTime(e.at)} | {e.type} |</Text><Who id={e.actor} name={e.actorName} /><Text size="small">{e.detail}</Text>
           </Inline>
         )) : <Text size="small">No events yet.</Text>}
-        {needsExpiry && !blocked ? (
+        {ctl.showExpiry ? (
           <Stack space="space.050">
             <Label labelFor="newexp">New expiry date<RequiredAsterisk /></Label>
             <Box xcss={w200}>
@@ -169,7 +176,7 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
               : <HelperMessage>This claim expired. Set a new expiry before re-approving, so the evidence gets reviewed again.</HelperMessage>}
           </Stack>
         ) : null}
-        {['pending', 'stale', 'expired', 'draft'].includes(c.status) && !blocked ? (
+        {ctl.showNote ? (
           <Stack space="space.050">
             <Label labelFor="anote">{c.status === 'draft' ? 'Note for the approver' : 'Note (kept in the audit log)'}</Label>
             <Textfield id="anote" value={note} onChange={(e) => setNote(e.target.value)} placeholder={c.status === 'draft' ? 'What should the approver check?' : 'What did you check? Required to reject.'} />
@@ -204,7 +211,7 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
             <ButtonGroup>
               {c.status === 'draft' ? <LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={() => act('requestApproval', { note: note || null }, `${c.key} sent for approval`)}>Send for approval</LoadingButton> : null}
               {approveButton}
-              {c.status === 'pending' && !blocked ? <Button appearance="warning" isDisabled={busy || !note.trim()} onClick={() => act('rejectClaim', { note }, `${c.key} sent back to draft`)}>Reject</Button> : null}
+              {ctl.canReject ? <Button appearance="warning" isDisabled={busy || !note.trim()} onClick={() => act('rejectClaim', { note }, `${c.key} sent back to draft`)}>Reject</Button> : null}
               {c.evidence && c.evidence.pageId ? <Button isDisabled={busy} onClick={() => act('recheckEvidence', { pageId: c.evidence.pageId }, 'Evidence re-checked')}>Re-check evidence</Button> : null}
               <Button isDisabled={busy} onClick={() => { setMsg(null); setEdit({
                 canonical: c.canonical, aliases: (c.aliases || []).join('\n'),

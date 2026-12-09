@@ -4,6 +4,7 @@ import {
   overviewFromClaims, normalizeOverview, kpis, donutData, categoryBarData, statusPalette, approvalBlock, whoDisplay,
   requesterName, onboardingSteps, evidencePage, globalPageUrl, issuePath, isoFromDate, isFutureDate, validateProposal,
   proposalPayload, timeline, eventAppearance, bylineSummary, simulateMessage, prettyCategory, daysUntil, errorText, totalClaims,
+  pickOverview, claimControls, claimMissing, CLAIM_GONE, approverDisplay,
 } from '../src/frontend/logic.js';
 import { LUMORA_CLAIMS } from '../src/demo/lumora.js';
 import {
@@ -38,8 +39,16 @@ describe('overview fallback from register claims', () => {
   it('puts the newest stale claim first with its reason', () => {
     expect(ov.recentStale[0]).toMatchObject({ claimKey: 'CLM-3', reason: 'quote removed', recallIssue: null });
     expect(ov.recentStale[1].reason).toBe('expired 2026-11-01');
-    expect(ov.openRecalls).toBe(2);
+    // Stale claims are not recall tasks; the browser cannot see those, so the count is unknown.
+    expect(ov.openRecalls).toBe(null);
     expect(ov.fallback).toBe(true);
+  });
+
+  it('keeps an unknown recall count unknown and says so on the tile', () => {
+    const n = normalizeOverview(ov);
+    expect(n.openRecalls).toBe(null);
+    const tile = kpis(n).find((k) => k.key === 'recalls');
+    expect(tile).toMatchObject({ value: '-', hint: 'see the Recall tab', tone: 'neutral' });
   });
 
   it('works on the full demo register', () => {
@@ -60,6 +69,24 @@ describe('overview charts and tiles', () => {
     const t = kpis(normalizeOverview({ counts: { approved: 5, stale: 1, expired: 2, pending: 3 }, openRecalls: 2 }));
     expect(t.map((k) => [k.key, k.value])).toEqual([['approved', 5], ['attention', 3], ['pending', 3], ['recalls', 2]]);
     expect(t[1].tone).toBe('danger');
+    expect(t[3]).toMatchObject({ hint: '2 recall tasks open', tone: 'warning' });
+    expect(kpis(normalizeOverview({ counts: {}, openRecalls: 1 }))[3].hint).toBe('1 recall task open');
+    expect(kpis(normalizeOverview({ counts: {}, openRecalls: 0 }))[3]).toMatchObject({ value: 0, hint: 'no open recall tasks', tone: 'neutral' });
+  });
+
+  it('uses the server overview when it has the expected shape, else falls back', () => {
+    const server = {
+      counts: { approved: 1, stale: 1 }, byCategory: [{ category: 'security', status: 'stale', n: 1 }],
+      expiringSoon: [], recentStale: [{ claimKey: 'CLM-3', recallIssue: 'REC-1' }], openRecalls: 1, fallback: false,
+    };
+    const used = pickOverview(server, []);
+    expect(used.fallback).toBe(false);
+    expect(used.openRecalls).toBe(1);
+    expect(used.recentStale[0].recallIssue).toBe('REC-1');
+    const claims = [{ key: 'CLM-1', status: 'stale', category: 'security', canonical: 'X' }];
+    // Old payload shape (byStatus, byCategory object) and failures both fall back.
+    expect(pickOverview({ byStatus: { approved: 1 }, byCategory: {} }, claims, NOW)).toMatchObject({ fallback: true, counts: { stale: 1 } });
+    expect(pickOverview(null, claims, NOW).fallback).toBe(true);
   });
 
   it('orders donut slices by status and drops zeros', () => {
@@ -106,6 +133,36 @@ describe('two-person rule in the UI', () => {
     expect(approvalBlock({ claim, me: 'other-acc-000000000000000', settings: {} })).toBe(null);
     expect(approvalBlock({ claim, me: ACC, settings: { separationOfDuties: false } })).toBe(null);
     expect(approvalBlock({ claim, me: null, settings: {} })).toBe(null);
+  });
+  it('blocks only approve and reject: your own draft still gets the note field and no warning', () => {
+    const blocked = 'Two-person rule: someone else must approve this claim.';
+    expect(claimControls({ claim: { status: 'draft' }, blocked })).toMatchObject({ showNote: true, showBlockedWarning: false, canApprove: false, canReject: false });
+    expect(claimControls({ claim: { status: 'approved' }, blocked })).toMatchObject({ showNote: false, showBlockedWarning: false });
+    expect(claimControls({ claim: { status: 'pending' }, blocked })).toMatchObject({ showNote: false, showBlockedWarning: true, canApprove: true, canReject: false });
+    expect(claimControls({ claim: { status: 'pending' }, blocked: null })).toMatchObject({ showNote: true, showBlockedWarning: false, canReject: true });
+    expect(claimControls({ claim: { status: 'expired' }, blocked: null })).toMatchObject({ showExpiry: true, showNote: true });
+    expect(claimControls({ claim: { status: 'expired' }, blocked })).toMatchObject({ showExpiry: false, showBlockedWarning: true });
+    expect(claimControls({ claim: null, blocked: null })).toMatchObject({ showNote: false, canApprove: false });
+  });
+});
+
+describe('claim modal loading', () => {
+  it('treats a getClaim answer without a claim as not found', () => {
+    expect(claimMissing(null)).toBe(true);
+    expect(claimMissing({ me: ACC })).toBe(true);
+    expect(claimMissing({ claim: null, me: ACC })).toBe(true);
+    expect(claimMissing({ claim: { key: 'CLM-1' }, me: ACC })).toBe(false);
+    expect(CLAIM_GONE).toBe('This claim is no longer in the register.');
+  });
+});
+
+describe('approver display', () => {
+  it('shows a User card for an account ID and plain text for a typed name', () => {
+    expect(approverDisplay({ approver: ACC, approval: { by: ACC } })).toEqual({ kind: 'user', id: ACC });
+    expect(approverDisplay({ approver: 'u2', approval: { by: 'u2' } })).toEqual({ kind: 'user', id: 'u2' });
+    expect(approverDisplay({ approver: '712020:2c3d4e5f-aaaa-bbbb-cccc-1234567890ab' })).toMatchObject({ kind: 'user' });
+    expect(approverDisplay({ approver: 'Dana Kim (Security)', approval: { by: ACC } })).toEqual({ kind: 'name', text: 'Dana Kim (Security)' });
+    expect(approverDisplay({})).toEqual({ kind: 'name', text: '-' });
   });
 });
 
