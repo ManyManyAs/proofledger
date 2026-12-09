@@ -348,7 +348,8 @@ export function splitSentences(text) {
     let off = 0;
     if (marker) { off = marker[0].length; raw = raw.slice(off); }
     const lead = raw.length - raw.trimStart().length;
-    const trimmed = raw.trim();
+    // The closing emphasis marker stays outside the sentence, like the opening one, so edits keep it.
+    const trimmed = raw.trim().replace(/([.!?"')\]”’])[*_]+$/, '$1');
     if (trimmed.length >= 2 && /[A-Za-z0-9]/.test(trimmed)) out.push({ text: trimmed, start: from + off + lead, end: from + off + lead + trimmed.length });
   };
   for (let i = 0; i < src.length; i++) {
@@ -377,8 +378,8 @@ export function splitSentences(text) {
       if (inUrl(i)) continue;
       let j = i;
       while (j + 1 < src.length && /[.!?]/.test(src[j + 1])) j++;
-      // Closing quotes and brackets belong to the sentence they end.
-      while (j + 1 < src.length && /["')\]\u201d\u2019]/.test(src[j + 1])) j++;
+      // Closing quotes, brackets and Markdown emphasis ("**Fast.**") belong to the sentence they end.
+      while (j + 1 < src.length && /["')\]\u201d\u2019*_]/.test(src[j + 1])) j++;
       const next = src[j + 1];
       if (next === undefined || /\s/.test(next)) {
         if (ch === '.' && j === i && abbreviationAt(src, i, lineStart)) { continue; }

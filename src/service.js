@@ -149,8 +149,10 @@ export function createService({ store, atl }) {
         let lastStart = Infinity;
         for (const f of edits) {
           if (f.end > lastStart) continue; // overlaps an edit already made
-          const replacement = pick(f);
+          let replacement = pick(f);
           if (replacement === null) continue;
+          // Approved wording the copy already states elsewhere would only repeat it: drop the span.
+          if (replacement && saysElsewhere(out, f.start, f.end, replacement)) replacement = '';
           out = spliceClean(out, f.start, f.end, replacement);
           lastStart = f.start;
           changes.push({ verdict: f.verdict, from: f.text, to: replacement || '(removed)', claimKey: f.claimKey });
@@ -946,13 +948,16 @@ export function spliceClean(text, start, end, replacement) {
   let before = text.slice(0, start);
   let after = text.slice(end);
   const original = text.slice(start, end);
-  const atSentenceStart = !before.trim() || /[.!?:]\s*$|\n\s*$/.test(before);
+  // A list or heading marker, or opening emphasis, at the start of a line also starts a sentence.
+  const atSentenceStart = !before.trim() || /[.!?:]\s*$|\n\s*$/.test(before)
+    || /(?:^|\n)[ \t]*(?:(?:[-*+•]|\d+[.)]|#{1,6})[ \t]+)?(?:\*\*|__|\*|_)?$/.test(before);
   const CONNECTOR_END = /(?:\s*,\s*(?:and|while|plus|but|with)?|\s*;|\s+(?:and|with|plus))\s*$/i;
   const JOIN_END = /(?:\s*,\s*(?:and|while|plus|but)|\s*;|\s+(?:and|plus))\s*$/i; // a conjunction, not a bare comma
   const atSentenceEnd = /^[ \t]*(?:[.!?]|\r?\n|$)/.test(after);
   if (replacement) {
     let r = String(replacement).trim();
-    if (!/[.!?]$/.test(r) && /[.!?]$/.test(original.trim())) r += original.trim().slice(-1);
+    // Approved wording is a statement: a replaced question ends with a full stop, not "?".
+    if (!/[.!?]$/.test(r) && /[.!?]$/.test(original.trim())) r += original.trim().endsWith('?') ? '.' : original.trim().slice(-1);
     if (!atSentenceStart && atSentenceEnd && JOIN_END.test(before) && !sameSubject(original, r)) {
       // "X, and it is the best platform." -> "X. Rated 4.8 out of 5 on G2." Wording that does not
       // keep the clause's subject would otherwise hang off X's subject ("X, and rated 4.8 ...").
@@ -1052,8 +1057,14 @@ function tidy(t) {
     .replace(/[ \t]{2,}/g, ' ')
     .replace(/[ \t]+([.,;!?])/g, '$1')
     .replace(/([.!?])\s+\.(?=\s|$)/g, '$1')
-    .replace(/\s+\n/g, '\n')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n') // a removed paragraph leaves one blank line, not two
     .trim();
+}
+
+function saysElsewhere(text, start, end, wording) {
+  const core = String(wording).trim().replace(/[.!?]+$/, '').toLowerCase();
+  return !!core && `${text.slice(0, start)} ${text.slice(end)}`.toLowerCase().includes(core);
 }
 
 // Remove a quoted sentence from storage-format HTML. Returns null when the quote is not there.

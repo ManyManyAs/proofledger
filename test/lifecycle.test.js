@@ -191,6 +191,35 @@ describe('fixCopy output', () => {
     }
   });
 
+  it('keeps the sentence after a bold sentence and the blank line before it', async () => {
+    const r = await fix('## Security\n\n**Lumora Pay is SOC 2 compliant.** Customer data is encrypted at rest with AES-256 and in transit with TLS 1.2+.');
+    expect(r.text).toBe('## Security\n\n**Lumora Pay has a SOC 2 Type II report.** Customer data is encrypted at rest with AES-256 and in transit with TLS 1.2+.');
+    expect(r.statusAfter).toBe('PASS');
+  });
+
+  it('keeps one blank line between paragraphs when a paragraph is removed', async () => {
+    const r = await fix('Lumora Pay has a SOC 2 Type II report.\n\nReal-time FX hedging is now available.\n\nNo setup fees on any plan.');
+    expect(r.text).toBe('Lumora Pay has a SOC 2 Type II report.\n\nNo setup fees on any plan.');
+  });
+
+  it('keeps approved wording capitalised after a list marker', async () => {
+    const r = await fix('* Lumora Pay is the #1 payments platform\n* No setup fees on any plan');
+    expect(r.text).toBe('* Rated 4.8 out of 5 on G2\n* No setup fees on any plan');
+  });
+
+  it('does not repeat approved wording the copy already states', async () => {
+    const a = await fix('Our AI assistant is hallucination-free. Customer data is not used to train AI models.');
+    expect(a.text).toBe('Customer data is not used to train AI models.');
+    const b = await fix('* Rated 4.8 out of 5 on G2\n* Lumora Pay is the #1 payments platform\n* The Lumora Pay API has a 99.95% uptime SLA');
+    expect(b.text).toBe('* Rated 4.8 out of 5 on G2\n* The Lumora Pay API has a 99.95% uptime SLA');
+    expect(b.statusAfter).toBe('PASS');
+  });
+
+  it('ends approved wording that replaces a question with a full stop', () => {
+    const t = 'Is it SOC 2 certified? Contact us.';
+    expect(spliceClean(t, 0, 22, 'Lumora Pay has a SOC 2 Type II report')).toBe('Lumora Pay has a SOC 2 Type II report. Contact us.');
+  });
+
   it('spliceClean drops a dangling connector before a line break', () => {
     const t = 'A is fast, and B is now live.\nNext line.';
     const i = t.indexOf('B is now live');
