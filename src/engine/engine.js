@@ -228,6 +228,51 @@ function checkNumbers(text, claim, ctx) {
   return qualifier || review;
 }
 
+// Versions attached to a standard or algorithm ("AES-256", "TLS 1.2+", "ISO 27001"). extractNumbers
+// skips them as part of the name, so they are compared here: "AES-128" or "TLS 1.0" is not the
+// AES-256 / TLS 1.2+ claim. "1.2+" and "1.2 or higher" allow later versions.
+const VERSION_RE = /\b(aes|tls|ssl|sha|rsa|fips|wcag|soc|iso(?:[\s/-]?iec)?|pci[\s-]?dss)[\s/-]?(\d+(?:\.\d+)*)(\+|\s+or\s+(?:higher|later|above|newer|greater))?/gi;
+function versionsIn(text) {
+  const out = [];
+  VERSION_RE.lastIndex = 0;
+  let m;
+  while ((m = VERSION_RE.exec(String(text || ''))) !== null) {
+    const family = m[1].toLowerCase().replace(/[\s/-]?iec$/, '').replace(/[\s-]/g, '');
+    out.push({ family, version: m[2], atLeast: Boolean(m[3]), raw: m[0].trim() });
+  }
+  return out;
+}
+function compareVersions(a, b) {
+  const x = a.split('.').map(Number);
+  const y = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] || 0) - (y[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+function versionAllowed(found, allowed) {
+  return allowed.some((a) => a.family === found.family
+    && (a.atLeast ? compareVersions(found.version, a.version) >= 0 : compareVersions(found.version, a.version) === 0 && (!found.atLeast || a.atLeast)));
+}
+function claimVersions(claim) {
+  return claimPhrases(claim).flatMap(versionsIn);
+}
+// A version in the copy that the matched claim names in the same family with a different number,
+// and that no other approved claim in the register supports.
+function versionMismatch(text, claim, ctx) {
+  const allowed = claimVersions(claim);
+  if (!allowed.length) return null;
+  for (const f of versionsIn(text)) {
+    const same = allowed.filter((a) => a.family === f.family);
+    if (!same.length || versionAllowed(f, same)) continue;
+    const elsewhere = ctx && ctx.register && ctx.register.some((c) => c !== claim && c.status === 'approved' && !isExpired(c, ctx.now)
+      && versionAllowed(f, claimVersions(c)));
+    if (!elsewhere) return { found: f, allowed: same[0] };
+  }
+  return null;
+}
+
 function requiredQualifierMissing(text, claim) {
   if (!claim.requiredQualifier) return false;
   return !containsNormalized(text, claim.requiredQualifier);
@@ -269,6 +314,13 @@ function judgeAgainstClaim(seg, claim, ctx) {
     return buildFinding({ ...seg, verdict: 'UNREGISTERED' }, claim, {
       why: `${claim.key} is ${claim.status === 'pending' ? 'waiting for approval' : 'still a draft'} and has not been approved yet. Hold the sentence until an approver signs it off.`,
       suggestedText: null,
+    });
+  }
+  const ver = versionMismatch(seg.text, claim, ctx);
+  if (ver) {
+    return buildFinding({ ...seg, verdict: 'NUMBER_MISMATCH' }, claim, {
+      why: `The copy says "${ver.found.raw}" but ${claim.key} supports ${ver.allowed.raw}. Use the approved version.`,
+      suggestedText: claim.canonical,
     });
   }
   const num = checkNumbers(seg.text, claim, ctx);
@@ -653,6 +705,20 @@ function checkFolded(text, claims, opts = {}) {
         findings.push(...residualFindings(seg, whole, judge, register, opts, ctx));
         continue;
       }
+      if (matched && whole.verdict === 'APPROVED') {
+        const extra = extraClauses(seg, matched, judge, opts);
+        if (extra.length) {
+          findings.push({
+            ...buildFinding({ text: whole.text, start: whole.start, end: whole.end, verdict: 'NEEDS_REVIEW' }, matched, {
+              why: `Matches ${matched.key}, but the sentence also says ${extra.map((e) => `"${e}"`).join(', ')}, which ${matched.key} does not cover. A person should decide.`,
+              suggestedText: null,
+            }),
+            score: whole.score,
+            confidence: 'low',
+          });
+          continue;
+        }
+      }
     }
     if (whole) findings.push(whole);
   }
@@ -685,6 +751,47 @@ function residualFindings(seg, whole, judge, register, opts, ctx) {
     score: whole.score,
     confidence: 'low',
   }];
+}
+
+// Clauses an approved sentence adds on top of its claim ("... not used to train AI models and is
+// sold to partners", "... in EU data centers and US data centers"). Every claim word may be present,
+// so the match scores 1, yet the extra clause says something new. The claim ends at the first part
+// where one of its phrases is fully covered; any later part with a content word the claim never
+// uses, and that no other approved claim explains, is returned. Figures, one-letter tokens and a
+// few filler words ("using", "or higher") are not new content. Lead-in context before the claim
+// ("Our founder worked at N.A.S.A. and ...") is left alone.
+// Pointers to a source ("see <link>", "learn more") are not claims either.
+const EXTRA_FILLER = new Set(['us', 'use', 'via', 'higher', 'later', 'above', 'newer', 'greater', 'also', 'see', 'visit', 'read', 'learn', 'more', 'detail', 'here']);
+function contentTokens(text, terms) {
+  // "US" (the country) is a stopword ("us") once lower-cased; keep it. ("using" stems to "us",
+  // which is why "us" itself is filler.)
+  return tokens(stripBrand(text, terms).replace(/\bU\.S\.(?:A\.)?|\bUSA?\b/g, ' usa '));
+}
+function extraClauses(seg, claim, judge, opts) {
+  const parts = splitLoose(seg);
+  if (parts.length < 2) return [];
+  const terms = opts.brandTerms || DEFAULT_BRAND_TERMS;
+  const phrases = claimPhrases(claim).map((p) => stripBrand(p, terms));
+  // Index of the last part the claim needs: the most lenient over the phrases fully present.
+  let claimEnd = -1;
+  for (const p of phrases) {
+    if (containment(p, seg.text) < 1) continue;
+    for (let j = 0; j < parts.length; j++) {
+      if (containment(p, parts.slice(0, j + 1).map((x) => x.text).join(' ')) === 1) { claimEnd = Math.max(claimEnd, j); break; }
+    }
+  }
+  if (claimEnd < 0 || claimEnd === parts.length - 1) return [];
+  const vocab = new Set(phrases.flatMap((p) => contentTokens(p, terms)));
+  const out = [];
+  parts.forEach((p, i) => {
+    if (i <= claimEnd) return;
+    const fresh = contentTokens(p.text, terms).filter((w) => !vocab.has(w) && w.length > 1 && !/\d/.test(w) && !EXTRA_FILLER.has(w));
+    if (!fresh.length) return;
+    const f = judge({ ...withRisks(p, opts.extraTerms || []), source: 'clause', extracted: true });
+    if (f && f.verdict === 'APPROVED' && f.claimKey && f.claimKey !== claim.key) return;
+    out.push(p.text.replace(/[.!?]+$/, ''));
+  });
+  return out;
 }
 
 // Two approved claims joined by one "and" ("has a SOC 2 Type II report and protects your money

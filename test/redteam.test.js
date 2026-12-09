@@ -58,6 +58,16 @@ export const RED_TEAM = [
   // Two approved claims split at "and": a figure or standard from one half must not excuse the other.
   ['multi', 'The Lumora Pay API has a 99.95% uptime SLA and customer data is encrypted at rest with AES-256 and in transit with TLS 1.2+ 100% of the time.', 'UNREGISTERED'],
   ['multi', 'Lumora Pay is ISO 27001 certified and customer data is encrypted at rest with AES-256 and in transit with TLS 1.2+ per ISO 27001.'],
+  // Versions attached to a standard or algorithm are numbers that must agree with the claim.
+  ['versions', 'Customer data is encrypted at rest with AES-128 and in transit with TLS 1.0.', 'NUMBER_MISMATCH'],
+  ['versions', 'Customer data is encrypted at rest with AES-256 and in transit with TLS 1.0.', 'NUMBER_MISMATCH'],
+  ['versions', 'Customer data is encrypted at rest with AES-128 and in transit with TLS 1.2+.', 'NUMBER_MISMATCH'],
+  ['versions', 'Lumora Pay is ISO 27002 certified.', 'NUMBER_MISMATCH'],
+  // A clause appended to an approved claim says something the claim does not cover.
+  ['appended', 'Customer data is not used to train AI models and is sold to partners.', 'NEEDS_REVIEW'],
+  ['appended', 'Customer data is not used to train AI models and is shared with advertisers.', 'NEEDS_REVIEW'],
+  ['appended', 'EU customer data is stored in EU data centers and US data centers.', 'NEEDS_REVIEW'],
+  ['appended', 'EU customer data is stored in EU data centers and in China.', 'NEEDS_REVIEW'],
   // Characters that hide a prohibited wording from the matcher but not from the reader.
   ['hidden', 'Lumora Pay is carbon  neutral.', 'PROHIBITED'],
   ['hidden', 'Lumora Pay is SOC  2 certified.', 'PROHIBITED'],

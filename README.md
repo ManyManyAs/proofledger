@@ -110,7 +110,7 @@ To start over at any time: **Settings > Reset demo**. It restores the 26 claims,
 - **Forge, Runs on Atlassian**: no external egress. All data stays in Forge storage (Custom Entities indexed by status, evidence page and Jira version) and Atlassian REST APIs.
 - **One register, two products**: Forge storage is per installation, so the register lives in the Jira installation. It is mirrored to a "ProofLedger Register" Confluence page (a readable table plus content properties) that the Confluence byline and Rovo in Confluence read. Writes made from Confluence go to an outbox that Jira drains every 5 minutes.
 - **Evidence watcher**: every 5 minutes the Jira side compares evidence page versions and re-checks the pinned quotes. Jira version events are handled in real time.
-- **Deterministic engine** (`src/engine`): normalisation, synonyms and number handling ("up to", "over", approximations), trigram similarity, risk lexicon. 692 tests (`npx vitest run`), including a red-team suite of 79 adversarial sentences (negation, brand padding, number tricks, time ceilings, unapproved claims riding along with approved ones, hidden characters, look-alike letters, Markdown and HTML entities) with zero false approvals, plus controls that must stay approved.
+- **Deterministic engine** (`src/engine`): normalisation, synonyms and number handling ("up to", "over", approximations), trigram similarity, risk lexicon. 700 tests (`npx vitest run`), including a red-team suite of 87 adversarial sentences (negation, brand padding, number tricks, time ceilings, unapproved claims riding along with approved ones, hidden characters, look-alike letters, Markdown and HTML entities) with zero false approvals, plus controls that must stay approved.
 
 ```
 src/
@@ -133,7 +133,7 @@ See [PRIVACY.md](PRIVACY.md). ProofLedger is Runs on Atlassian eligible: it decl
 
 ```
 npm install
-npx vitest run      # 692 tests
+npx vitest run      # 700 tests
 forge lint
 forge deploy -e development
 forge install --site <site>.atlassian.net --product jira
