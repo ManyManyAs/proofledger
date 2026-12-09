@@ -258,6 +258,15 @@ modules:
       resolver:
         function: ui-resolver-fn
 
+  jira:issuePanel:
+    - key: proofledger-issue-panel
+      title: Claims check
+      icon: resource:static-assets;icon.svg
+      resource: issue-panel-ui
+      render: native
+      resolver:
+        function: ui-resolver-fn
+
   jira:workflowValidator:
     - key: publish-gate
       name: ProofLedger claims gate
@@ -330,6 +339,8 @@ resources:
     path: src/frontend/index.jsx
   - key: byline-ui
     path: src/frontend/byline.jsx
+  - key: issue-panel-ui
+    path: src/frontend/issue-panel.jsx
   - key: static-assets
     path: static
 

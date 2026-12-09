@@ -18,6 +18,7 @@ Marketing, sales and PR teams constantly repeat product claims: "SOC 2 Type II",
 | **MCP server** | 9 tools exposed through Forge `rovo:mcp`, usable from any MCP client (Claude, Cursor, VS Code...) via `https://mcp.atlassian.com/forge/<appId>` with OAuth 2.1. |
 | **Rovo agent** | *Claims Counsel* reviews copy in Jira and Confluence chats, explains each finding and proposes compliant wording. |
 | **Workflow gate** | A Jira workflow validator blocks transitions (e.g. "Ready to publish") when the issue's copy contains BLOCKED claims. |
+| **Claims check panel** | A panel on every Jira issue checks its summary and description, lists each finding with the approved wording, shows fixed copy, and warns when the workflow gate will block publishing. |
 | **Confluence byline** | Every page shows its claims status, or "Evidence for N claims" on evidence pages. |
 
 ## MCP tools
@@ -49,7 +50,7 @@ src/
   snapshot.js                                        Jira -> Confluence register mirror + outbox
   service.js                                         use cases shared by UI, Rovo and MCP
   atlassian.js                                       Jira / Confluence REST
-  frontend/    index.jsx (Jira global page), byline.jsx
+  frontend/    index.jsx (Jira global page), issue-panel.jsx, byline.jsx
   demo/        lumora.js                             demo register for "Lumora Pay"
 ```
 
