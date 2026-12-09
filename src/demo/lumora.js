@@ -210,7 +210,7 @@ export const DEMO_NOW = '2026-12-10T12:00:00Z';
 
 // A fake colleague, so a single judge can approve a claim someone else asked for.
 // The launch copy used in the Check tab and in the demo Jira task.
-export const DEMO_COPY = `Introducing Lumora Pay Wallets: the best payments platform for global finance teams.
+export const DEMO_COPY = `Introducing Lumora Pay Wallets. It is the best payments platform for global finance teams.
 Lumora Pay is SOC 2 certified and protects your money with AES-256 encryption at rest and in transit.
 Reconcile payouts 3x faster than manual reconciliation, and real-time FX hedging is now available.
 Multi-currency wallets are generally available in 32 countries. Trusted by more than 4,000 businesses.`;
