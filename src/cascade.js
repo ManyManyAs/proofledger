@@ -162,8 +162,15 @@ export function createCascade({ store, atl, log = () => {}, copySearchTimeoutMs 
 
   async function markStale(claim, reason, actor = 'cascade', evidenceExtra = null, budget = searchBudget()) {
     if (claim.status === 'stale') return { claimKey: claim.key, changed: false };
-    if (!['approved', 'draft'].includes(claim.status)) return { claimKey: claim.key, changed: false };
+    if (!['approved', 'draft', 'pending'].includes(claim.status)) return { claimKey: claim.key, changed: false };
+    const wasApproved = claim.status === 'approved';
     const updated = await store.setStatus(claim.key, 'stale', reason, actor, evidenceExtra);
+    // A draft or a claim still waiting for approval was never usable: a recall task only makes
+    // sense when someone recorded a publication of it anyway.
+    if (!wasApproved) {
+      const live = (await store.usages(claim.key).catch(() => [])).filter((u) => !u.recalled);
+      if (!live.length) return { claimKey: claim.key, changed: true, reason, usages: 0, issueKey: null };
+    }
     const recall = await openRecall(updated, reason, actor, budget);
     return { claimKey: claim.key, changed: true, reason, ...recall };
   }

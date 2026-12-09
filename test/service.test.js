@@ -101,6 +101,7 @@ describe('service', () => {
     expect((await store.usages('CLM-1')).length).toBe(1);
   });
   it('approve clears stale reason', async () => {
+    await svc.requestApproval('CLM-4', { actor: 'requester' });
     await svc.approve('CLM-4', { approver: 'Dana' });
     const c = await store.getClaim('CLM-4');
     expect(c.status).toBe('approved');
@@ -199,6 +200,7 @@ describe('cascade', () => {
     expect(res.every((r) => r.changed)).toBe(true);
   });
   it('unreleased version stales claims; already-stale untouched', async () => {
+    await svc.requestApproval('CLM-13', { actor: 'requester' });
     await svc.approve('CLM-13', {});
     const res = await cascade.onVersionUnreleased('FX Hedging 1.0');
     expect(res[0].changed).toBe(true);
@@ -297,6 +299,7 @@ describe('approval workflow and audit', () => {
   });
 
   it('re-approving a stale claim records what it replaced', async () => {
+    await svc.requestApproval('CLM-4', { actor: 'requester' });
     const c = await svc.approve('CLM-4', { actor: 'dana', note: 'BAA sentence restored in v15' });
     expect(c.approval.replaced).toMatch(/BAA sentence was removed/);
     expect((await svc.auditLog({ claimKey: 'CLM-4' }))[0].detail).toMatch(/Re-approved after/);
@@ -311,6 +314,7 @@ describe('approval workflow and audit', () => {
   });
 
   it('audit export writes a Confluence page with user mentions', async () => {
+    await svc.requestApproval('CLM-4', { actor: 'requester' });
     await svc.approve('CLM-4', { actor: '712020:1a2b3c4d-0000-1111-2222-333344445555', note: 'ok' });
     const r = await svc.exportAudit('712020:1a2b3c4d-0000-1111-2222-333344445555');
     expect(r.events).toBeGreaterThan(25);

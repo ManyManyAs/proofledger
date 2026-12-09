@@ -68,6 +68,7 @@ describe('re-approving an expired claim', () => {
   });
 
   it('claims that are still in date need no new expiry', async () => {
+    await svc.requestApproval('CLM-4', { actor: 'requester' });
     expect((await svc.approve('CLM-4', { actor: 'judge', now: DEMO_NOW })).status).toBe('approved');
   });
 
@@ -78,7 +79,7 @@ describe('re-approving an expired claim', () => {
   });
 });
 
-describe('re-approving a stale claim re-verifies the pinned quote', () => {
+describe('a stale claim goes back through approval, and the pinned quote is re-verified', () => {
   it('refuses while the quote is gone, accepts once restored, and the sweep keeps it approved', async () => {
     const page = atl.pages.get('1001');
     page.body = AES_SENTENCE;
@@ -86,12 +87,18 @@ describe('re-approving a stale claim re-verifies the pinned quote', () => {
     await cascade.onPageUpdated('1001');
     expect((await store.getClaim('CLM-1')).status).toBe('stale');
 
-    await expect(svc.approve('CLM-1', { actor: 'judge' })).rejects.toThrow(/Pinned quote is no longer on the page/);
+    await expect(svc.approve('CLM-1', { actor: 'judge' })).rejects.toThrow(/Fix or re-pin the evidence, then send the claim for approval/);
+    await expect(svc.requestApproval('CLM-1', { actor: 'requester' })).rejects.toThrow(/pinned quote is still missing/);
     expect((await store.getClaim('CLM-1')).status).toBe('stale');
 
     page.body = SOC_SENTENCE + AES_SENTENCE;
     page.version = 9;
+    const pending = await svc.requestApproval('CLM-1', { actor: 'requester' });
+    expect(pending.status).toBe('pending');
+    expect(pending.approvalRequest.staleReason).toMatch(/quoted sentence was removed/);
+    await expect(svc.approve('CLM-1', { actor: 'requester' })).rejects.toThrow(/second person/);
     const c = await svc.approve('CLM-1', { actor: 'judge' });
+    expect(c.approval.replaced).toMatch(/quoted sentence was removed/);
     expect(c.status).toBe('approved');
     expect(c.evidence.version).toBe(9);
     expect(c.evidence.staleReason).toBeUndefined();
@@ -105,7 +112,8 @@ describe('re-approving a stale claim re-verifies the pinned quote', () => {
   it('refuses when the evidence page is gone', async () => {
     atl.pages.delete('1001');
     await cascade.onPageUpdated('1001');
-    await expect(svc.approve('CLM-1', { actor: 'judge' })).rejects.toThrow(/no longer on the page/);
+    await expect(svc.approve('CLM-1', { actor: 'judge' })).rejects.toThrow(/is stale/);
+    await expect(svc.requestApproval('CLM-1', { actor: 'requester' })).rejects.toThrow(/pinned quote is still missing/);
   });
 
   it('says so when the page cannot be read', async () => {

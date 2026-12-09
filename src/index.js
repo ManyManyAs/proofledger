@@ -287,8 +287,13 @@ rw('proposeClaim', async (p, c, { svc }) => svc.propose({ text: p.text, evidence
 r('getAudit', async (p, c, { svc }) => ({ events: await svc.auditLog({ claimKey: p.claimKey, limit: p.limit }), me: actorOf(c) }));
 r('exportAudit', async (p, c, { svc }) => svc.exportAudit(actorOf(c)));
 rw('retireClaim', async (p, c, { store }) => store.setStatus(p.key, 'retired', p.reason || 'retired', actorOf(c)));
-r('check', async (p, c, { svc }) => svc.check({ text: p.text, channel: p.channel }));
-r('fix', async (p, c, { svc }) => svc.fixCopy({ text: p.text, channel: p.channel }));
+// Bad input (no text) comes back as { error } so the page shows a message instead of a failed call.
+r('check', async (p, c, { svc }) => {
+  try { return await svc.check({ text: p.text, channel: p.channel }); } catch (e) { return { error: String((e && e.message) || e) }; }
+});
+r('fix', async (p, c, { svc }) => {
+  try { return await svc.fixCopy({ text: p.text, channel: p.channel }); } catch (e) { return { error: String((e && e.message) || e) }; }
+});
 r('recordPublication', async (p, c, { svc }) => svc.recordPublication({ ...p, actor: actorOf(c) }));
 r('getRecall', async (p, c, { svc }) => ({ items: await svc.recallBoard() }));
 // Read-only search for copies of a claim that nobody recorded. Errors come back as a message.
@@ -327,9 +332,20 @@ rw('repinEvidence', async (p, c, { svc, remote }) => {
 });
 r('syncRegister', async () => syncSnapshot({ force: true }));
 r('getSettings', async (p, c, { store, atl }) => ({ settings: await store.getSettings(), projects: await atl.listProjects().catch(() => []) }));
-rw('saveSettings', async (p, c, { store, atl }) => {
+rw('saveSettings', async (p, c, { store, atl }) => saveSettingsAndLog(p.settings, actorOf(c), { store, atl }));
+
+// Settings that change how claims are judged or approved are part of the audit trail.
+export async function saveSettingsAndLog(settings, actor, { store, atl }) {
   const before = await store.getSettings();
-  const saved = await store.saveSettings(p.settings);
+  const saved = await store.saveSettings(settings);
+  const changes = settingsChanges(before, saved);
+  if (changes.length) {
+    try {
+      await store.logEvent('SETTINGS', 'settings:changed', { changes }, actor);
+    } catch (e) {
+      console.warn(`settings:changed audit event not saved: ${e && e.message}`);
+    }
+  }
   // The demo launch copy task needs a project: create it as soon as one is picked.
   if (saved.recallProjectKey && saved.recallProjectKey !== before.recallProjectKey
       && (await store.getClaim('CLM-26').catch(() => null))) {
@@ -337,7 +353,23 @@ rw('saveSettings', async (p, c, { store, atl }) => {
     if (key) return { ...saved, demoTaskKey: key };
   }
   return saved;
-});
+}
+
+// Keys whose value changed, with the old and new value. Internal bookkeeping (the demo task key) is left out.
+const QUIET_SETTINGS = new Set(['demoTaskKey']);
+export function settingsChanges(before, after) {
+  const out = [];
+  const keys = new Set([...Object.keys(before || {}), ...Object.keys(after || {})]);
+  for (const key of keys) {
+    if (QUIET_SETTINGS.has(key)) continue;
+    const from = before ? before[key] : undefined;
+    const to = after ? after[key] : undefined;
+    if (JSON.stringify(from === undefined ? null : from) !== JSON.stringify(to === undefined ? null : to)) {
+      out.push({ key, from: from === undefined ? null : from, to: to === undefined ? null : to });
+    }
+  }
+  return out;
+}
 rw('importFromPage', async (p, c, { svc }) => svc.importFromPage(String(p.pageId).replace(/\D/g, '') || p.pageId, actorOf(c)));
 rw('loadDemo', async (p, c, { store, svc }) => {
   const existing = await store.listClaims();
@@ -380,7 +412,7 @@ rw('resetDemo', async (p, c, { store, svc, atl }) => {
   // Claims added while trying the app (proposals, imports) go, so the demo starts from the same set.
   const keep = new Set(seeded.map((x) => x.key));
   for (const extra of (await store.listClaims()).filter((x) => !keep.has(x.key))) await store.deleteClaim(extra.key);
-  await store.saveSettings({ separationOfDuties: true });
+  await saveSettingsAndLog({ separationOfDuties: true }, actor, { store, atl });
   const cleared = await store.clearUsages();
   // Confluence may not be ready on a fresh site; the register still loads and the warning says why.
   let evidence = { page: null, pinned: [] }, warning = null;

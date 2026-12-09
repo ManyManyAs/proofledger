@@ -32,7 +32,7 @@ fakes.atl = {
   async listProjects() { return []; },
 };
 
-const { uiResolver } = await import('../src/index.js');
+const { uiResolver, proposeClaimAction, checkCopyAction, settingsChanges } = await import('../src/index.js');
 const context = { accountId: 'judge-account-0000000001', installContext: 'ari:cloud:jira::site/abc' };
 const call = (name, payload = {}) => uiResolver[name]({ payload, context });
 
@@ -64,5 +64,46 @@ describe('UI resolvers', () => {
     const r = await call('recheckEvidence', { pageId: 'https://x.atlassian.net/wiki/spaces/LUM/pages/4242/Facts' });
     expect(r.error).toMatch(/Could not re-check evidence page 4242: .*403/);
     expect((await call('recheckEvidence', {})).error).toMatch(/page id/);
+  });
+});
+
+describe('settings changes are audited', () => {
+  it('logs separationOfDuties and blockOnUnregistered with old and new values', async () => {
+    await call('saveSettings', { settings: { separationOfDuties: false, blockOnUnregistered: true } });
+    const { events } = await call('getAudit', { limit: 5 });
+    const row = events.find((e) => e.type === 'settings:changed');
+    expect(row.claimKey).toBe('SETTINGS');
+    expect(row.actor).toBe('judge-account-0000000001');
+    expect(row.detail).toMatch(/separationOfDuties on -> off/);
+    expect(row.detail).toMatch(/blockOnUnregistered off -> on/);
+    await call('saveSettings', { settings: { separationOfDuties: true, blockOnUnregistered: false } });
+  });
+
+  it('saving the same settings again logs nothing', async () => {
+    const n = (await call('getAudit', { limit: 500 })).events.filter((e) => e.type === 'settings:changed').length;
+    await call('saveSettings', { settings: { separationOfDuties: true } });
+    expect((await call('getAudit', { limit: 500 })).events.filter((e) => e.type === 'settings:changed').length).toBe(n);
+  });
+
+  it('settingsChanges skips internal keys', () => {
+    expect(settingsChanges({ a: 1, demoTaskKey: 'X-1' }, { a: 2, demoTaskKey: 'X-2', b: [] })).toEqual([{ key: 'a', from: 1, to: 2 }, { key: 'b', from: null, to: [] }]);
+  });
+});
+
+describe('agent and UI errors', () => {
+  it('check and fix without text answer with an error message', async () => {
+    expect((await call('check', { text: '' })).error).toBe('text is required');
+    expect((await call('fix', {})).error).toBe('text is required');
+    expect((await checkCopyAction({ text: 'null' }, context)).status).toBeTruthy();
+    expect((await checkCopyAction({}, context)).error).toBe('text is required');
+  });
+
+  it('propose-claim refuses prohibited wording with the reason and approved wording', async () => {
+    const r = await proposeClaimAction({ text: 'Lumora Pay is SOC 2 certified', evidence_url: 'https://e.example/x' }, context);
+    expect(r).toMatchObject({ created: false, prohibitedBy: 'CLM-1' });
+    expect(r.message).toMatch(/Not proposed/);
+    const ui = await call('proposeClaim', { text: 'Lumora Pay is SOC 2 certified', evidenceUrl: 'https://e.example/x' });
+    expect(ui.created).toBe(false);
+    expect(ui.message).toContain(ui.suggestedText);
   });
 });

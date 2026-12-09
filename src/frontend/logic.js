@@ -148,15 +148,19 @@ export const CLAIM_GONE = 'This claim is no longer in the register.';
 export function claimMissing(d) { return !d || !d.claim; }
 
 // Which parts of the claim modal to show. The two-person rule only hides approve and reject.
-const APPROVABLE = ['pending', 'stale', 'expired'];
+// A stale claim is never approved directly: its evidence is fixed or re-pinned, then it is sent for approval.
+const APPROVABLE = ['pending', 'expired'];
+const REQUESTABLE = ['draft', 'stale'];
 export function claimControls({ claim, blocked }) {
   const s = claim && claim.status;
   const canApprove = APPROVABLE.includes(s);
+  const canRequest = REQUESTABLE.includes(s);
   return {
     canApprove,
+    canRequest,
     canReject: s === 'pending' && !blocked,
     showBlockedWarning: !!blocked && canApprove,
-    showNote: s === 'draft' || (canApprove && !blocked),
+    showNote: canRequest || (canApprove && !blocked),
     showExpiry: s === 'expired' && !blocked,
   };
 }
@@ -268,6 +272,7 @@ const EVENT_TONE = [
   [/^recall/, 'moved'],
   [/^status:approved/, 'success'],
   [/^copy:applied/, 'success'],
+  [/^settings:changed/, 'moved'],
   [/^approval/, 'inprogress'],
   [/^evidence/, 'new'],
 ];
@@ -284,7 +289,8 @@ export function eventLabel(type) {
     'status:approved': 'approved', 'status:stale': 'stale', 'status:expired': 'expired', 'status:retired': 'retired',
     'approval:requested': 'requested', 'approval:rejected': 'rejected', 'recall:opened': 'recall opened',
     'evidence:pinned': 'evidence pinned', 'evidence:repinned': 'evidence re-pinned', proposed: 'proposed', imported: 'imported', created: 'created', updated: 'edited',
-    'copy:applied': 'fixed copy applied',
+    'copy:applied': 'fixed copy applied', 'settings:changed': 'settings changed', 'audit:exported': 'audit exported',
+    'approval:voided': 'approval voided',
   };
   return map[t] || t.replace(/[:_]/g, ' ');
 }

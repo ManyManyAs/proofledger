@@ -11,14 +11,63 @@ import { evidenceSuggestion } from './evidence-diff.js';
 const MAX_FINDINGS = 25;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export function parseList(value) {
-  if (Array.isArray(value)) return value.map(String);
-  if (value === undefined || value === null || value === '') return [];
-  const s = String(value).trim();
-  if (s.startsWith('[')) {
-    try { const a = JSON.parse(s); return Array.isArray(a) ? a.map(String) : []; } catch { /* fall through */ }
+// Words agents send when they mean "nothing".
+const EMPTY_WORDS = new Set(['', 'null', 'none', 'undefined', '[]']);
+
+// One list item from an agent: a string, or an object like { claim } / { text } / { sentence }.
+function listItem(v) {
+  if (v === undefined || v === null) return null;
+  if (typeof v === 'object') {
+    const t = v.text || v.claim || v.sentence;
+    return typeof t === 'string' && t.trim() ? t.trim() : null;
   }
-  return s.split(/\n|\s*\|\s*/).map((x) => x.trim()).filter(Boolean);
+  const s = String(v).trim();
+  return EMPTY_WORDS.has(s.toLowerCase()) ? null : s;
+}
+
+export function parseList(value) {
+  if (value === undefined || value === null) return [];
+  if (Array.isArray(value)) return value.map(listItem).filter(Boolean);
+  if (typeof value === 'object') return [listItem(value)].filter(Boolean);
+  const s = String(value).trim();
+  if (EMPTY_WORDS.has(s.toLowerCase())) return [];
+  if (s.startsWith('[') || s.startsWith('{')) {
+    try {
+      const a = JSON.parse(s);
+      if (Array.isArray(a)) return a.map(listItem).filter(Boolean);
+      if (a && typeof a === 'object') {
+        const inner = a.claims || a.items || a.sentences;
+        return Array.isArray(inner) ? inner.map(listItem).filter(Boolean) : [listItem(a)].filter(Boolean);
+      }
+    } catch { /* fall through */ }
+  }
+  return s.split(/\n|\s*\|\s*/).map((x) => listItem(x)).filter(Boolean);
+}
+
+// A channel from an agent or the UI: trimmed and lower case. "any", "all", "none" and empty mean no channel.
+export function normalizeChannel(value) {
+  if (value === undefined || value === null) return null;
+  const s = String(value).trim().toLowerCase();
+  if (!s || ['any', 'all', 'none', 'null', 'undefined'].includes(s)) return null;
+  return s;
+}
+
+// Channels for a new claim: a list, JSON array or comma separated text, kept to the channels in Settings.
+function proposedChannels(value, allowed) {
+  const raw = Array.isArray(value) ? value : parseList(value).flatMap((x) => x.split(','));
+  const known = (Array.isArray(allowed) && allowed.length ? allowed : null);
+  const out = [];
+  for (const v of raw) {
+    const ch = normalizeChannel(typeof v === 'object' && v ? v.value || v.label : v);
+    if (!ch || out.includes(ch)) continue;
+    if (known && !known.map((k) => String(k).toLowerCase()).includes(ch)) continue;
+    out.push(ch);
+  }
+  return out;
+}
+
+function requireText(text) {
+  if (text === undefined || text === null || !String(text).trim()) throw new Error('text is required');
 }
 
 // Compact a finding for agents: only what they need to act.
@@ -38,11 +87,13 @@ export function createService({ store, atl }) {
   }
 
   const svc = {
-    async check({ text, channel, extractedClaims, now }) {
+    // allowEmpty: internal callers (a blank page, copy emptied by a fix) get a PASS instead of an error.
+    async check({ text, channel, extractedClaims, now, allowEmpty = false }) {
+      if (!allowEmpty) requireText(text);
       const claims = await register();
       const settings = await store.getSettings();
-      const res = checkCopy(text, claims, {
-        channel: channel || null,
+      const res = checkCopy(String(text || ''), claims, {
+        channel: normalizeChannel(channel),
         extractedClaims: parseList(extractedClaims),
         now,
         extraTerms: settings.customTerms || [],
@@ -80,7 +131,8 @@ export function createService({ store, atl }) {
 
     // Deterministic rewrite: swap flagged sentences for approved wording, drop blocked ones.
     async fixCopy(args) {
-      const res = await svc.check(args);
+      requireText(args && args.text);
+      const res = await svc.check({ ...args, allowEmpty: false });
       const claims = await register();
       const nowMs = (args.now ? new Date(args.now) : new Date()).getTime();
       // Only offer wording from claims that may be used today.
@@ -111,14 +163,14 @@ export function createService({ store, atl }) {
         return null; // NEEDS_REVIEW and friends without approved wording: a person decides
       });
       out = tidy(out);
-      let after = await svc.check({ ...args, text: out });
+      let after = await svc.check({ ...args, text: out, allowEmpty: true });
       if (after.status === 'BLOCKED') {
         // One more pass: drop whatever is still blocked rather than hand back copy that cannot ship.
         const firstPass = changes.length;
         apply(after.findings.filter((f) => f.status === 'BLOCKED'), () => '');
         if (changes.length > firstPass) {
           out = tidy(out);
-          after = await svc.check({ ...args, text: out });
+          after = await svc.check({ ...args, text: out, allowEmpty: true });
         }
       }
       return { text: out, changes: changes.reverse(), statusBefore: res.status, statusAfter: after.status };
@@ -189,11 +241,23 @@ export function createService({ store, atl }) {
       if (near.length && near[0].score >= 0.9) {
         return { created: false, duplicateOf: near[0].claimKey, message: `Already registered as ${near[0].claimKey}.` };
       }
+      // Wording the register already forbids must not come back in as a new claim.
+      const verdict = await svc.check({ text: canonical, allowEmpty: true });
+      const banned = (verdict.findings || []).find((f) => f.verdict === 'PROHIBITED');
+      if (banned) {
+        const suggestedText = banned.suggestedText || null;
+        const reason = `${banned.claimKey ? `${banned.claimKey} lists this as prohibited wording.` : 'This is prohibited wording.'} ${banned.why || ''}`.trim();
+        return {
+          created: false, prohibitedBy: banned.claimKey || null, reason, suggestedText,
+          message: `Not proposed. ${reason}${suggestedText ? ` Use the approved wording instead: "${suggestedText}".` : ''}`,
+        };
+      }
+      const settings = await store.getSettings();
       const risks = findRiskTerms(canonical);
       const claim = await store.saveClaim({
         canonical, aliases: [], prohibitedVariants: [], status: 'draft',
         category: category || (risks[0] && risks[0].category) || 'other',
-        channels: parseList(channels), expiresAt: null, approver: null, owner: actor || null,
+        channels: proposedChannels(channels, settings.channels), expiresAt: null, approver: null, owner: actor || null,
         evidence: { label: evidenceUrl ? 'Proposed evidence' : null, url: evidenceUrl || null, quote: null },
         rationale: rationale || null,
       }, actor, 'proposed', { evidenceUrl: evidenceUrl || null });
@@ -251,6 +315,23 @@ export function createService({ store, atl }) {
       if (c.status === 'approved') throw new Error(`${c.key} is already approved`);
       if (c.status === 'retired') throw new Error(`${c.key} is retired`);
       const prev = c.status;
+      if (prev === 'stale') {
+        // The evidence changed under this claim: only send it on if the pinned quote is on the page again.
+        const ev = c.evidence || {};
+        if (ev.pageId && ev.quote && atl && atl.getPage) {
+          let page;
+          try {
+            page = await atl.getPage(String(ev.pageId));
+          } catch (e) {
+            throw new Error(`Could not read evidence page ${ev.pageId}: ${e.message || e}`);
+          }
+          if (!page || !quoteStillPresent(ev.quote, htmlToText(page.body))) {
+            throw new Error(`The pinned quote is still missing from the evidence page. Re-pin ${c.key} to a sentence on the page or edit the quote, then send it for approval.`);
+          }
+          if (page.version) c.evidence = { ...ev, version: page.version };
+        }
+        if (!staleReason && ev.staleReason) staleReason = ev.staleReason;
+      }
       c.status = 'pending';
       c.approvalRequest = { by: actor || null, at: new Date().toISOString(), note: note || null, from: prev };
       if (staleReason) c.approvalRequest.staleReason = staleReason;
@@ -260,6 +341,9 @@ export function createService({ store, atl }) {
     async approve(key, { approver, actor, note, expiresAt, now } = {}) {
       const c = await store.getClaim(key);
       if (!c) throw new Error(`No claim ${key}`);
+      if (c.status === 'stale') {
+        throw new Error(`${c.key} is stale because its evidence changed. Fix or re-pin the evidence, then send the claim for approval.`);
+      }
       if (!hasEvidence(c.evidence)) {
         throw new Error(`Pin evidence to ${c.key} before approving it: a quote on a Confluence page, a Jira release or a link.`);
       }
@@ -334,7 +418,8 @@ export function createService({ store, atl }) {
       if (!claim.key) return store.saveClaim({ ...claim, status: claim.status || 'draft' }, actor, 'created');
       const prev = await store.getClaim(claim.key);
       if (!prev) throw new Error(`No claim ${claim.key}`);
-      const changed = materialChanges(prev, claim);
+      const detail = {};
+      const changed = materialChanges(prev, claim, detail);
       // A suggestion for the old quote means nothing once the quote or page is edited by hand.
       if (claim.evidence && claim.evidence.suggestion && (changed.includes('pinned quote') || changed.includes('evidence page'))) {
         claim.evidence = { ...claim.evidence };
@@ -343,9 +428,18 @@ export function createService({ store, atl }) {
       if (prev.status === 'approved' && changed.length) {
         const c = { ...prev, ...claim, status: 'pending' };
         c.approvalRequest = { by: actor || null, at: new Date().toISOString(), note: `Changed after approval: ${changed.join(', ')}`, from: 'approved' };
-        return store.saveClaim(c, actor, 'approval:voided', { changed });
+        return store.saveClaim(c, actor, 'approval:voided', { changed, ...detail });
       }
-      return store.saveClaim({ ...prev, ...claim, status: prev.status }, actor, 'updated', changed.length ? { changed } : {});
+      if (prev.status === 'pending' && changed.length) {
+        // Whoever changes the claim while it waits is now its requester, so the two-person rule
+        // stops them approving their own wording.
+        const c = { ...prev, ...claim, status: 'pending' };
+        const note = `Changed while waiting: ${changed.join(', ')}`;
+        c.approvalRequest = { ...(prev.approvalRequest || {}), by: actor || null, at: new Date().toISOString(), note };
+        delete c.approvalRequest.byName;
+        return store.saveClaim(c, actor, 'approval:requested', { from: 'pending', note, changed, ...detail });
+      }
+      return store.saveClaim({ ...prev, ...claim, status: prev.status }, actor, 'updated', changed.length ? { changed, ...detail } : {});
     },
 
     // ---------- Evidence diff and re-pin ----------
@@ -430,6 +524,7 @@ export function createService({ store, atl }) {
       if (prevStatus === 'pending') {
         const fresh = await store.getClaim(c.key);
         fresh.approvalRequest = { ...(fresh.approvalRequest || {}), by: actor || null, at: new Date().toISOString(), note, staleReason };
+        delete fresh.approvalRequest.byName;
         return store.saveClaim(fresh, actor, 'approval:requested', { from: 'pending', note });
       }
       return svc.requestApproval(c.key, { actor, note, staleReason });
@@ -497,10 +592,23 @@ export function createService({ store, atl }) {
         page = await atl.getPage(existing);
         if (restore && page) {
           await atl.updatePage({ id: page.id, title, version: (page.version || 1) + 1, body });
-          page = await atl.getPage(existing);
+          page = (await atl.getPage(existing)) || page;
         }
       } else {
         page = await atl.createPage({ spaceId: space.id, title, body });
+      }
+      if (!page) {
+        // Found by title but not readable: archived or in the trash. Start a fresh page next to it.
+        const fresh = `${title} (restored)`;
+        const again = await atl.findPageByTitle(space.id, fresh).catch(() => null);
+        const readable = again ? await atl.getPage(again).catch(() => null) : null;
+        if (readable) {
+          await atl.updatePage({ id: readable.id, title: fresh, version: (readable.version || 1) + 1, body });
+          page = (await atl.getPage(again)) || readable;
+        } else {
+          page = await atl.createPage({ spaceId: space.id, title: fresh, body }).catch(() => null);
+        }
+        if (!page) throw new Error(`The demo evidence page "${title}" is archived or in the trash, and a new one could not be created. Restore it in Confluence, then try again.`);
       }
       const keys = [];
       for (const c of pinned) {
@@ -519,7 +627,7 @@ export function createService({ store, atl }) {
       if (page.title === REGISTER_TITLE || String(page.title || '').startsWith('ProofLedger audit log')) {
         return { page: { id: page.id, title: page.title }, result: { status: 'PASS', summary: 'Maintained by ProofLedger', findings: [] }, evidenceFor: [], managed: true };
       }
-      let res = await svc.check({ text: htmlToText(page.body) });
+      let res = await svc.check({ text: htmlToText(page.body), allowEmpty: true });
       // "ProofLedger claim" macros render their wording at view time, so judge their claims directly.
       const macroKeys = macroClaimKeys(page.body);
       if (macroKeys.length) {
@@ -537,12 +645,13 @@ export function createService({ store, atl }) {
     // that must go with them and the variants that must never be used. Write from this, then check.
     async claimsKit({ channel, topic, now } = {}) {
       const t = now ? new Date(now).getTime() : Date.now();
-      const ch = channel ? String(channel).trim().toLowerCase() : null;
+      const ch = normalizeChannel(channel);
       const all = await register();
       let usable = all.filter((c) => c.status === 'approved'
         && (!c.expiresAt || new Date(c.expiresAt).getTime() > t)
-        && (!ch || !(c.channels || []).length || c.channels.includes(ch)));
-      const q = String(topic || '').trim();
+        && (!ch || !(c.channels || []).length || c.channels.map((x) => String(x).toLowerCase()).includes(ch)));
+      let q = String(topic === undefined || topic === null ? '' : topic).trim();
+      if (['all', 'any', 'none', 'null', 'undefined', 'everything'].includes(q.toLowerCase())) q = '';
       if (q) {
         const cat = q.toLowerCase().replace(/[\s-]+/g, '_');
         const byCategory = usable.filter((c) => c.category === cat);
@@ -702,7 +811,11 @@ const MATERIAL = {
 };
 const MATERIAL_EVIDENCE = { quote: 'pinned quote', pageId: 'evidence page', jiraVersion: 'evidence release', url: 'evidence link' };
 
-export function materialChanges(prev, next) {
+const variantText = (v) => String((v && typeof v === 'object' ? v.text : v) || '').trim();
+const listText = (a) => (a.length ? a.map((t) => `"${t}"`).join(', ') : 'none');
+
+// detail (optional): filled with a before/after summary when prohibited wording is removed.
+export function materialChanges(prev, next, detail = null) {
   const out = [];
   const norm = (v) => JSON.stringify(v === undefined || v === '' ? null : v);
   for (const [k, label] of Object.entries(MATERIAL)) {
@@ -717,6 +830,21 @@ export function materialChanges(prev, next) {
   const ne = next.evidence || {};
   for (const [k, label] of Object.entries(MATERIAL_EVIDENCE)) {
     if ('evidence' in next && norm(pe[k]) !== norm(ne[k])) out.push(label);
+  }
+  // Dropping a prohibited variant lets people say something that was forbidden: that needs an approver.
+  if ('prohibitedVariants' in next) {
+    const before = (prev.prohibitedVariants || []).map(variantText).filter(Boolean);
+    const after = (next.prohibitedVariants || []).map(variantText).filter(Boolean);
+    const kept = new Set(after.map((t) => t.toLowerCase()));
+    const removed = before.filter((t) => !kept.has(t.toLowerCase()));
+    if (removed.length) {
+      out.push('prohibited wording');
+      if (detail) {
+        detail.prohibitedRemoved = listText(removed);
+        detail.prohibitedBefore = listText(before);
+        detail.prohibitedAfter = listText(after);
+      }
+    }
   }
   return out;
 }
@@ -737,9 +865,14 @@ function describeEvent(e) {
         d.expiresAt ? `New expiry: ${String(d.expiresAt).slice(0, 10)}.` : '',
         d.note ? `Note: ${d.note}` : ''].filter(Boolean).join(' ');
     }
-    case 'approval:requested': return `Sent for approval${d.note ? `: ${d.note}` : ''}.`;
+    case 'approval:requested': return `Sent for approval${d.note ? `: ${d.note}` : ''}.${prohibitedLine(d)}`;
     case 'approval:rejected': return `Rejected: ${d.note || 'no reason given'}.`;
-    case 'approval:voided': return `Approval voided because ${(d.changed || []).join(', ')} changed. Back with the approver.`;
+    case 'approval:voided': return `Approval voided because ${(d.changed || []).join(', ')} changed. Back with the approver.${prohibitedLine(d)}`;
+    case 'updated': {
+      const base = d.changed && d.changed.length ? `Edited: ${d.changed.join(', ')}.` : 'Edited.';
+      return base + prohibitedLine(d);
+    }
+    case 'settings:changed': return `Settings changed: ${(d.changes || []).map((x) => `${x.key} ${fmtSetting(x.from)} -> ${fmtSetting(x.to)}`).join('; ') || 'nothing'}.`;
     case 'evidence:repinned': return `Evidence re-pinned${d.version ? ` to page version ${d.version}` : ''}. Old quote: "${d.from || ''}". New quote: "${d.to || ''}".`;
     case 'copy:applied': return `Fixed copy applied to the description of ${d.issueKey}: ${d.changes} change${d.changes === 1 ? '' : 's'}${d.claims ? ` (${d.claims})` : ''}, ${d.statusBefore} -> ${d.statusAfter}.`;
     case 'audit:exported': return `Audit log exported to Confluence page ${d.pageId} (${d.events} events).`;
@@ -750,6 +883,19 @@ function describeEvent(e) {
       return parts.join(', ');
     }
   }
+}
+
+function prohibitedLine(d) {
+  if (!d || !d.prohibitedRemoved) return '';
+  return ` Prohibited wording removed: ${d.prohibitedRemoved}. Before: ${d.prohibitedBefore}. After: ${d.prohibitedAfter}.`;
+}
+
+function fmtSetting(v) {
+  if (v === undefined || v === null || v === '') return 'not set';
+  if (typeof v === 'boolean') return v ? 'on' : 'off';
+  if (Array.isArray(v)) return v.length ? v.join(', ') : 'none';
+  if (typeof v === 'object') return JSON.stringify(v);
+  return String(v);
 }
 
 function userCell(actor) {

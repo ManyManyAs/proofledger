@@ -4,7 +4,7 @@ import {
   overviewFromClaims, normalizeOverview, kpis, donutData, categoryBarData, statusPalette, approvalBlock, whoDisplay,
   requesterName, onboardingSteps, evidencePage, globalPageUrl, issuePath, isoFromDate, isFutureDate, validateProposal,
   proposalPayload, timeline, eventAppearance, bylineSummary, simulateMessage, prettyCategory, daysUntil, errorText, totalClaims,
-  pickOverview, claimControls, claimMissing, CLAIM_GONE, approverDisplay,
+  pickOverview, claimControls, claimMissing, CLAIM_GONE, approverDisplay, eventLabel,
 } from '../src/frontend/logic.js';
 import { LUMORA_CLAIMS } from '../src/demo/lumora.js';
 import {
@@ -143,6 +143,30 @@ describe('two-person rule in the UI', () => {
     expect(claimControls({ claim: { status: 'expired' }, blocked: null })).toMatchObject({ showExpiry: true, showNote: true });
     expect(claimControls({ claim: { status: 'expired' }, blocked })).toMatchObject({ showExpiry: false, showBlockedWarning: true });
     expect(claimControls({ claim: null, blocked: null })).toMatchObject({ showNote: false, canApprove: false });
+  });
+});
+
+describe('stale claims in the claim modal', () => {
+  it('offer Send for approval, never Approve or Re-approve', () => {
+    for (const blocked of [null, 'Two-person rule: someone else must approve this claim.']) {
+      expect(claimControls({ claim: { status: 'stale' }, blocked })).toMatchObject({ canApprove: false, canRequest: true, canReject: false, showNote: true, showBlockedWarning: false });
+    }
+    expect(claimControls({ claim: { status: 'draft' }, blocked: null }).canRequest).toBe(true);
+    for (const status of ['pending', 'approved', 'expired', 'retired']) expect(claimControls({ claim: { status }, blocked: null }).canRequest).toBe(false);
+  });
+  it('the modal renders the Send for approval button from canRequest', () => {
+    const src = readFileSync(new URL('../src/frontend/modals.jsx', import.meta.url), 'utf8');
+    expect(src).toMatch(/ctl\.canRequest \? <LoadingButton.*requestApproval.*Send for approval/);
+  });
+});
+
+describe('settings audit events', () => {
+  it('have a friendly label and show SETTINGS in the claim column', () => {
+    expect(eventLabel('settings:changed')).toBe('settings changed');
+    expect(eventAppearance('settings:changed')).not.toBe('default');
+    const src = readFileSync(new URL('../src/frontend/index.jsx', import.meta.url), 'utf8');
+    // Only CLM- keys become buttons; SETTINGS, COPY and AUDIT render as text.
+    expect(src).toMatch(/e\.claimKey\.startsWith\('CLM-'\).*<Text>\{e\.claimKey\}<\/Text>/);
   });
 });
 

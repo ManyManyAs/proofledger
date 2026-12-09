@@ -48,6 +48,8 @@ modules:
         6. If the user wants a claim that is not registered, offer to call propose-claim with the wording and
            an evidence link. It is saved as a draft. Tell the user to open it in ProofLedger, send it for
            approval, and that a different person must approve it before anyone can use it.
+           If propose-claim answers created false with prohibitedBy, the wording is prohibited in the register:
+           tell the user it was not proposed, give the reason and the suggestedText, and do not retry it.
         7. When the user says copy has gone live, call record-publication with the text, channel, URL and
            title, so a recall task lists it if a claim goes stale later. It refuses BLOCKED copy.
         8. You give compliance guidance based on the register, not legal advice. Final approval belongs to the
@@ -191,7 +193,8 @@ modules:
       function: propose-claim-fn
       actionVerb: CREATE
       description: Propose a new claim for review. It is created as a draft and cannot
-        be used until an approver approves it.
+        be used until an approver approves it. Wording the register prohibits is not
+        created; the answer then has created false, prohibitedBy, reason and suggestedText.
       inputs:
         text:
           title: Claim

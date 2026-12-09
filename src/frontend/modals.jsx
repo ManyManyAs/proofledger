@@ -181,8 +181,9 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
         ) : null}
         {ctl.showNote ? (
           <Stack space="space.050">
-            <Label labelFor="anote">{c.status === 'draft' ? 'Note for the approver' : 'Note (kept in the audit log)'}</Label>
-            <Textfield id="anote" value={note} onChange={(e) => setNote(e.target.value)} placeholder={c.status === 'draft' ? 'What should the approver check?' : 'What did you check? Required to reject.'} />
+            <Label labelFor="anote">{ctl.canRequest ? 'Note for the approver' : 'Note (kept in the audit log)'}</Label>
+            <Textfield id="anote" value={note} onChange={(e) => setNote(e.target.value)} placeholder={ctl.canRequest ? 'What should the approver check?' : 'What did you check? Required to reject.'} />
+            {c.status === 'stale' ? <HelperMessage>Fix or re-pin the evidence first. Sending for approval checks that the pinned quote is on the page again.</HelperMessage> : null}
             {c.status === 'pending' ? <HelperMessage>To reject, write the reason here. The requester sees it and can fix the claim.</HelperMessage> : null}
           </Stack>
         ) : null}
@@ -212,7 +213,7 @@ export function ClaimModal({ claimKey, onClose, call, reload, settings }) {
         <ModalFooter>
           {c && !edit ? (
             <ButtonGroup>
-              {c.status === 'draft' ? <LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={() => act('requestApproval', { note: note || null }, `${c.key} sent for approval`)}>Send for approval</LoadingButton> : null}
+              {ctl.canRequest ? <LoadingButton appearance="primary" isLoading={busy} isDisabled={busy} onClick={() => act('requestApproval', { note: note || null }, `${c.key} sent for approval`)}>Send for approval</LoadingButton> : null}
               {approveButton}
               {ctl.canReject ? <Button appearance="warning" isDisabled={busy || !note.trim()} onClick={() => act('rejectClaim', { note }, `${c.key} sent back to draft`)}>Reject</Button> : null}
               {c.evidence && c.evidence.pageId ? <Button isDisabled={busy} onClick={() => act('recheckEvidence', { pageId: c.evidence.pageId }, 'Evidence re-checked')}>Re-check evidence</Button> : null}
