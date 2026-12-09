@@ -231,12 +231,14 @@ function checkNumbers(text, claim, ctx) {
 // Versions attached to a standard or algorithm ("AES-256", "TLS 1.2+", "ISO 27001"). extractNumbers
 // skips them as part of the name, so they are compared here: "AES-128" or "TLS 1.0" is not the
 // AES-256 / TLS 1.2+ claim. "1.2+" and "1.2 or higher" allow later versions.
-const VERSION_RE = /\b(aes|tls|ssl|sha|rsa|fips|wcag|soc|iso(?:[\s/-]?iec)?|pci[\s-]?dss)[\s/-]?(\d+(?:\.\d+)*)(\+|\s+or\s+(?:higher|later|above|newer|greater))?/gi;
+// "PCI DSS Level 1" and "SOC 2 Type II" carry a level or type the same way ("Type II" is "Type 2").
+const VERSION_RE = /\b(aes|tls|ssl|sha|rsa|fips|wcag|soc|iso(?:[\s/-]?iec)?|pci[\s-]?dss(?:\s+level)?|type)[\s/-]?(\d+(?:\.\d+)*)(\+|\s+or\s+(?:higher|later|above|newer|greater))?/gi;
 function versionsIn(text) {
   const out = [];
   VERSION_RE.lastIndex = 0;
+  const src = String(text || '').replace(/\btype\s+(iii|ii|i)\b/gi, (_, r) => `type ${r.length}`);
   let m;
-  while ((m = VERSION_RE.exec(String(text || ''))) !== null) {
+  while ((m = VERSION_RE.exec(src)) !== null) {
     const family = m[1].toLowerCase().replace(/[\s/-]?iec$/, '').replace(/[\s-]/g, '');
     out.push({ family, version: m[2], atLeast: Boolean(m[3]), raw: m[0].trim() });
   }
@@ -477,7 +479,8 @@ function findProhibited(seg, claims) {
 // Negation and modality. "We sell customer data" shares every word with "We never sell customer
 // data"; "our SOC 2 audit is in progress" shares the words of an approved SOC 2 claim. Neither is
 // what was approved.
-const MODALITY_RE = /\b(?:yet|soon|coming|upcoming|pending|in progress|underway|working (?:towards?|on)|plan(?:s|ned|ning)? to|aim(?:s|ing)? to|intend(?:s|ing)? to|expect(?:s|ed|ing)? to|on track|roadmap|preparing for|pursuing|in the process of|applied for|applying for|will (?:soon )?(?:be(?:come)?|have|get|achieve|obtain|receive|complete|launch|support|offer))\b/i;
+const MODALITY_RE = /\b(?:yet|soon|coming|upcoming|pending|in progress|underway|working (?:towards?|on)|plan(?:s|ned|ning)? to|aim(?:s|ing)? to|intend(?:s|ing)? to|expect(?:s|ed|ing)? to|on track|roadmap|preparing for|pursuing|in the process of|applied for|about to|going to|applying for|will (?:soon )?(?:be(?:come)?|have|get|achieve|obtain|receive|complete|launch|support|offer))\b/i;
+const TENSE_MODALS = new Set(['will', 'was', 'were', 'had', 'would', 'could', 'might', 'may', 'should', 'shall', 'wont', 'wasnt', 'werent', 'hadnt']);
 function negated(text) {
   return rawTokens(text).some((w) => NEGATORS.has(w) || w === 'zero' || w === 'none');
 }
@@ -485,7 +488,37 @@ function polarityIssue(text, claim) {
   const canon = claim.canonical || '';
   if (negated(text) !== negated(canon)) return 'the sentence and the approved wording disagree on negation (not, never, no)';
   if (MODALITY_RE.test(text) && !MODALITY_RE.test(canon)) return 'the sentence talks about something planned or in progress, the approved wording states a fact';
+  // Tense and modal verbs are stopwords for matching, so "was", "will" or "could" would not count as
+  // new content. They still change what the sentence asserts.
+  const ct = new Set(rawTokens(canon));
+  const tw = rawTokens(text).find((w) => TENSE_MODALS.has(w) && !ct.has(w));
+  if (tw) return `the sentence says "${tw}", so it does not state the approved fact as a present fact`;
   return null;
+}
+
+// A fuzzy match may drop a word of the approved wording, and that word is often the qualifier
+// ("Customer data is stored in EU data centers" for "EU customer data ...", "No fees on any plan",
+// "All payouts arrive ..." for "Instant payouts ..."). An approval needs one approved phrase whose
+// every word (counted, so a repeated "EU" counts twice) is in the sentence. Figures and quantity
+// words are left to the number checks. Returns the words left out, or null.
+const QUANT_RE = /\b(?:up to|as much as|more than|at least|over|under|below|less than|within|nearly|about|approximately|around)\b/gi;
+const UNIT_WORD_RE = /(?<![a-z])(?:ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|percent)(?![a-z])/gi;
+// Negation words are left to polarityIssue ("do not" and "never" agree).
+const NEG_WORD_RE = /(?<![a-z])(?:not|never|no|do|does)(?![a-z])/gi;
+function droppedWords(text, claim, terms) {
+  const strip = (x) => stripBrand(x, terms).replace(NUM_RE, ' ').replace(QUANT_RE, ' ').replace(UNIT_WORD_RE, ' ').replace(/n['’]t(?![a-z])/gi, ' not').replace(NEG_WORD_RE, ' ');
+  const have = new Map();
+  for (const w of tokens(strip(text))) have.set(w, (have.get(w) || 0) + 1);
+  let fewest = null;
+  for (const p of claimPhrases(claim)) {
+    const need = new Map();
+    for (const w of tokens(strip(p))) need.set(w, (need.get(w) || 0) + 1);
+    if (!need.size) continue;
+    const gone = [...need].filter(([w, n]) => (have.get(w) || 0) < n).map(([w]) => w);
+    if (!gone.length) return null;
+    if (!fewest || gone.length < fewest.length) fewest = gone;
+  }
+  return fewest;
 }
 
 // Certification and standard names. A sentence that matches the words of an ISO 27001 claim but
@@ -561,7 +594,7 @@ export function checkCopy(text, claims, opts = {}) {
   // undone, see foldText), then point findings back at the words the user wrote.
   const src = String(text || '');
   const folded = foldText(src);
-  if (folded.text === src) return checkFolded(src, claims, opts);
+  if (folded.text === src) return markedUp(src, checkFolded(src, claims, opts), claims);
   const extractedClaims = (opts.extractedClaims || []).map((ec) => (typeof ec === 'string' ? foldText(ec).text : ec));
   const res = checkFolded(folded.text, claims, { ...opts, extractedClaims });
   const n = folded.text.length;
@@ -573,7 +606,27 @@ export function checkCopy(text, claims, opts = {}) {
     f.end = Math.max(a, b);
     f.text = src.slice(f.start, f.end);
   }
-  return res;
+  return markedUp(src, res, claims);
+}
+
+// Marks that folding removes but a reader takes as a denial or a joke: a cross or "no entry" emoji,
+// a laughing or winking face, Markdown strikethrough ("We ~~do not~~ sell ..."), a trailing "/s".
+const UNSAYING_RE = /[❌❎✖✗✘⛔\u{1f6ab}\u{1f645}\u{1f923}\u{1f602}\u{1f644}\u{1f609}\u{1f61c}\u{1f92a}\u{1f921}]|~~[^~\n]+~~|(?:^|\s)\/s(?![a-z])/u;
+function markedUp(src, res, claims) {
+  let changed = false;
+  res.findings = res.findings.map((f) => {
+    if (f.verdict !== 'APPROVED' || f.start == null || f.end == null) return f;
+    // The sentence as written, plus any marks trailing it before the next sentence starts.
+    let end = f.end;
+    if (!/[.!?]\s*$/.test(src.slice(f.start, end))) {
+      const stop = src.slice(end).search(/[.!?\n]/);
+      end = stop < 0 ? src.length : end + stop;
+    }
+    if (!UNSAYING_RE.test(src.slice(f.start, end))) return f;
+    changed = true;
+    return reviewInstead(f, 'the sentence carries a mark (an emoji, strikethrough or "/s") that may deny or mock it');
+  });
+  return changed ? summarize(res.findings, claims || []) : res;
 }
 
 function checkFolded(text, claims, opts = {}) {
@@ -638,11 +691,13 @@ function checkFolded(text, claims, opts = {}) {
       if (f.verdict === 'APPROVED') {
         const missing = missingCertEntity(seg.text, match.claim);
         const pol = polarityIssue(seg.text, match.claim);
-        if (missing || pol) {
+        const dropped = !missing && !pol && droppedWords(seg.text, match.claim, scoreOpts.brandTerms);
+        if (missing || pol || dropped) {
           f = buildFinding({ ...base, verdict: 'NEEDS_REVIEW' }, match.claim, {
             why: missing
               ? `The words are close to ${match.claim.key} ("${match.claim.canonical}") but the sentence does not name the standard it covers. A person should decide.`
-              : `The words match ${match.claim.key} ("${match.claim.canonical}") but ${pol}. A person should decide.`,
+              : pol ? `The words match ${match.claim.key} ("${match.claim.canonical}") but ${pol}. A person should decide.`
+                : `The words are close to ${match.claim.key} ("${match.claim.canonical}") but leave out ${dropped.map((w) => `"${w}"`).join(', ')}, so the sentence may claim more or something else. A person should decide.`,
             suggestedText: null,
           });
           return { ...f, score: round(match.score), confidence: 'low' };
@@ -706,7 +761,7 @@ function checkFolded(text, claims, opts = {}) {
         continue;
       }
       if (matched && whole.verdict === 'APPROVED') {
-        const extra = extraClauses(seg, matched, judge, opts);
+        const extra = extraClauses(seg, matched, judge, opts, register);
         if (extra.length) {
           findings.push({
             ...buildFinding({ text: whole.text, start: whole.start, end: whole.end, verdict: 'NEEDS_REVIEW' }, matched, {
@@ -723,7 +778,32 @@ function checkFolded(text, claims, opts = {}) {
     if (whole) findings.push(whole);
   }
 
+  // A claim taken back by the next sentence ("... certified. Not.", "... customer data. Except to
+  // partners.", "... certified. Well, almost."). The approval does not stand on its own.
+  const textSegs = segments.filter((s) => s.source === 'text' && s.start != null);
+  for (let i = 0; i < findings.length; i++) {
+    const f = findings[i];
+    if (f.verdict !== 'APPROVED' || f.end == null) continue;
+    const next = textSegs.find((s) => s.start >= f.end);
+    if (!next || !TAKE_BACK_RE.test(next.text)) continue;
+    if (findings.some((g) => g.verdict === 'APPROVED' && g.start != null && g.start >= next.start && g.start < next.end)) continue;
+    findings[i] = reviewInstead(f, `the next sentence ("${next.text.trim()}") qualifies or takes it back`);
+  }
   return summarize(findings, register);
+}
+
+const TAKE_BACK_RE = /^[\s"'(\[*_]*(?:not|no|nope|never|except|excluding|unless|but|or|well|actually|just kidding|kidding|jk|lol|only|almost|soon|someday|eventually|pending|allegedly|sort of|kind of|in theory|not yet)\b/i;
+// An APPROVED finding turned into NEEDS_REVIEW, keeping where it points.
+function reviewInstead(f, reason) {
+  return {
+    ...f,
+    verdict: 'NEEDS_REVIEW',
+    status: VERDICTS.NEEDS_REVIEW.status,
+    severity: VERDICTS.NEEDS_REVIEW.severity,
+    why: `Matches ${f.claimKey}, but ${reason}. A person should decide.`,
+    suggestedText: null,
+    confidence: 'low',
+  };
 }
 
 function residualFindings(seg, whole, judge, register, opts, ctx) {
@@ -766,31 +846,103 @@ function residualFindings(seg, whole, judge, register, opts, ctx) {
 const EXTRA_FILLER = new Set(['us', 'use', 'via', 'higher', 'later', 'above', 'newer', 'greater', 'also', 'see', 'visit', 'read', 'learn', 'more', 'detail', 'here',
   'so', 'focu', 'growth', 'just', 'start', 'back', 'team', 'right', 'out', 'box', 'mean', 'peace', 'mind', 'alway', 'verify', 'anytime',
   'large', 'small', 'alike', 'customer']);
+// Stock marketing phrases that add nothing to a claim wherever they sit. Scope widenings
+// ("for every customer", "on every plan", "worldwide") are not here: they still count.
+const FILLER_PHRASES_RE = /\b(?:starting today|to keep you moving|for our customers|for businesses of every size)\b/gi;
+function dropFiller(text) {
+  return String(text || '').replace(FILLER_PHRASES_RE, ' ');
+}
 function contentTokens(text, terms) {
   // "US" (the country) is a stopword ("us") once lower-cased; keep it. ("using" stems to "us",
   // which is why "us" itself is filler.)
-  return tokens(stripBrand(text, terms).replace(/\bU\.S\.(?:A\.)?|\bUSA?\b/g, ' usa '));
+  return tokens(stripBrand(dropFiller(text), terms).replace(/\bU\.S\.(?:A\.)?|\bUSA?\b/g, ' usa '));
 }
-function extraClauses(seg, claim, judge, opts) {
-  const parts = splitLoose(seg);
-  if (parts.length < 2) return [];
+// Inside the claim's own words, units, quantity qualifiers and a few neutral words are not new content.
+const SPAN_FILLER = new Set(['second', 'sec', 'secs', 'ms', 'millisecond', 'minute', 'min', 'mins', 'hour', 'hr', 'hrs', 'percent',
+  'over', 'more', 'under', 'less', 'up', 'least', 'nearly', 'about', 'approximately', 'around', 'above', 'below', 'within', 'sub',
+  'there', 'new', 'amp', 'trust', 'us', 'use', 'via', 'higher', 'later', 'newer', 'greater', 'also', 'join', 'come', 'proud', 'official', 'not', 'never', 'no', 'don', 'doesn', 'didn', 'isn', 'aren']);
+// Aside words that still change a claim when they sit inside it ("always", "our customers are ...").
+const SPAN_STRICT = new Set(['alway', 'customer', 'start']);
+// Words every approved claim in the register uses (cached per register array).
+const registerVocabCache = new WeakMap();
+function registerVocab(register, terms) {
+  if (!register) return new Set();
+  if (!registerVocabCache.has(register)) {
+    registerVocabCache.set(register, new Set(register.filter((c) => c.status === 'approved').flatMap((c) => claimPhrases(c).flatMap((p) => contentTokens(p, terms)))));
+  }
+  return registerVocabCache.get(register);
+}
+// Tokens for the claim's own span: figures with their unit ("32 countries") are left to the number
+// checks, and dotted "U.S." stays a pair of one-letter tokens (only a capital "US" is the country).
+function spanTokens(text, terms) {
+  let t = stripBrand(dropFiller(text), terms);
+  for (const n of extractNumbers(t, { keepSmall: true }).reverse()) t = t.slice(0, n.start) + ' ' + t.slice(n.end);
+  return tokens(t.replace(/\bUSA?\b/g, ' usa '));
+}
+// A part before the claim that the claim does not need is lead-in context. It is left alone
+// ("Our founder worked at N.A.S.A. and ...") unless it is set off by a comma (a condition or contrast
+// on the claim: "In some regions, ...", "Unlike Stripe, ..."), names something the claim talks about
+// ("We sell data to partners and customer data is not used ..."), or carries a risk term.
+function extraClauses(seg, claim, judge, opts, register) {
   const terms = opts.brandTerms || DEFAULT_BRAND_TERMS;
   const phrases = claimPhrases(claim).map((p) => stripBrand(p, terms));
-  // Index of the last part the claim needs: the most lenient over the phrases fully present.
-  let claimEnd = -1;
+  const vocab = new Set(phrases.flatMap((p) => contentTokens(p, terms)));
+  const fresh = (text, filler) => contentTokens(text, terms).filter((w) => !vocab.has(w) && w.length > 1 && !/\d/.test(w) && !EXTRA_FILLER.has(w) && !(filler && filler.has(w)));
+  const parts = splitLoose(seg);
+  if (!parts.length) return [];
+  const join = (a, b) => parts.slice(a, b + 1).map((x) => x.text).join(' ');
+  // The span the claim needs: for each phrase fully present, the shortest run of parts holding it.
+  // The most lenient over the phrases wins. With no phrase fully present the whole sentence is the span.
+  let claimStart = 0;
+  let claimEnd = parts.length - 1;
+  let best = null;
   for (const p of phrases) {
     if (containment(p, seg.text) < 1) continue;
-    for (let j = 0; j < parts.length; j++) {
-      if (containment(p, parts.slice(0, j + 1).map((x) => x.text).join(' ')) === 1) { claimEnd = Math.max(claimEnd, j); break; }
-    }
+    let end = -1;
+    for (let j = 0; j < parts.length; j++) if (containment(p, join(0, j)) === 1) { end = j; break; }
+    if (end < 0) continue;
+    let start = 0;
+    for (let i = end; i >= 0; i--) if (containment(p, join(i, end)) === 1) { start = i; break; }
+    if (!best || end > best[1] || (end === best[1] && start < best[0])) best = [start, end];
   }
-  if (claimEnd < 0 || claimEnd === parts.length - 1) return [];
-  const vocab = new Set(phrases.flatMap((p) => contentTokens(p, terms)));
+  if (best) [claimStart, claimEnd] = best;
   const out = [];
+  // New words inside the claim's own span ("is likely ISO 27001 certified", "available in 32 cities",
+  // "Standard payouts arrive ..."). A short label before a colon ("New:") is not part of the claim.
+  for (let i = claimStart; i <= claimEnd; i++) {
+    let t = parts[i].text;
+    if (i === claimStart) t = t.replace(/^[^:]{1,40}:\s+/, (lab) => (phrases.some((p) => containment(p, join(i, claimEnd).slice(lab.length)) === 1) ? ' ' : lab));
+    // A relative clause ("businesses that run payouts on Lumora") may reuse words the register knows.
+    const rel = t.search(/\b(?:that|who|which)\b/i);
+    const head = rel > 0 ? t.slice(0, rel) : t;
+    const tail = rel > 0 ? t.slice(rel) : '';
+    const reg = registerVocab(register, terms);
+    const bad = (x, extra) => spanTokens(x, terms).filter((w) => !vocab.has(w) && w.length > 1 && !/\d/.test(w) && !SPAN_FILLER.has(w) && !(EXTRA_FILLER.has(w) && !SPAN_STRICT.has(w)) && !(extra && extra.has(w)));
+    if (bad(head).length || bad(tail, reg).filter((w) => !['that', 'who', 'which', 'run'].includes(w)).length) out.push(parts[i].text.replace(/[.!?]+$/, ''));
+  }
+  // A year the approved wording does not name moves the claim in time ("in 2024", "starting 2028").
+  const years = (x) => String(x).match(/\b(?:19|20)\d\d\b/g) || [];
+  // The current year ("as of 2026", "in 2026") restates the present, so it is not a time shift.
+  const claimYears = new Set([...phrases.flatMap(years), String(new Date(opts.now || Date.now()).getUTCFullYear())]);
+  const newYear = years(seg.text).find((y) => !claimYears.has(y));
+  if (newYear && !out.length) out.push(newYear);
+  let cursor = 0;
+  for (let i = 0; i < claimStart; i++) {
+    const p = parts[i];
+    const at = seg.text.indexOf(p.text, cursor);
+    cursor = at < 0 ? cursor : at + p.text.length;
+    if (!fresh(p.text).length) continue;
+    const next = seg.text.indexOf(parts[i + 1].text, cursor);
+    const sep = next < 0 ? '' : seg.text.slice(cursor, next);
+    const shares = contentTokens(p.text, terms).some((w) => vocab.has(w));
+    if (!/,/.test(sep) && !shares && !findRiskTerms(p.text).length) continue;
+    const f = judge({ ...withRisks(p, opts.extraTerms || []), source: 'clause', extracted: true });
+    if (f && f.verdict === 'APPROVED' && f.claimKey && f.claimKey !== claim.key) continue;
+    out.push(p.text.replace(/[.!?,]+$/, ''));
+  }
   parts.forEach((p, i) => {
     if (i <= claimEnd) return;
-    const fresh = contentTokens(p.text, terms).filter((w) => !vocab.has(w) && w.length > 1 && !/\d/.test(w) && !EXTRA_FILLER.has(w));
-    if (!fresh.length) return;
+    if (!fresh(p.text).length) return;
     const f = judge({ ...withRisks(p, opts.extraTerms || []), source: 'clause', extracted: true });
     if (f && f.verdict === 'APPROVED' && f.claimKey && f.claimKey !== claim.key) return;
     out.push(p.text.replace(/[.!?]+$/, ''));

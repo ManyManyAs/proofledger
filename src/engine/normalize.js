@@ -410,7 +410,7 @@ const UNIT_DIM = {
   usd: 'usd', rating: 'rating', '%': '%', x: 'x',
 };
 const TIME_MS = { ms: 1, s: 1000, min: 60000, h: 3600000, day: 86400000 };
-const MAGNITUDE = { k: 1e3, thousand: 1e3, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9 };
+const MAGNITUDE = { k: 1e3, thousand: 1e3, m: 1e6, mn: 1e6, million: 1e6, b: 1e9, bn: 1e9, billion: 1e9, tn: 1e12, trillion: 1e12 };
 const NON_COUNT = new Set(['%', 'x', 'usd', 'rating', 'time']);
 
 export function unitDim(unit) {
@@ -468,7 +468,7 @@ export function extractNumbers(text, opts = {}) {
     out.push({ value, unit: 'rating', scale, qualifier: qualifierOf(r[0], ''), start, end: r.index + r[0].length, raw: r[0].trim() });
     taken.push([start, r.index + r[0].length]);
   }
-  const re = new RegExp(QUALIFIER_RE + String.raw`\s*(\$\s?)?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\+?)\s*(?:(k|thousand|mn|m|million|bn|b|billion)\b)?(\+?)\s*` + UNIT_RE, 'gi');
+  const re = new RegExp(QUALIFIER_RE + String.raw`\s*(\$\s?)?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)(\+?)\s*(?:(k|thousand|mn|m|million|bn|b|billion|tn|trillion)\b)?(\+?)\s*` + UNIT_RE, 'gi');
   let m;
   while ((m = re.exec(src)) !== null) {
     if (!m[3]) continue;

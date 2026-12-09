@@ -111,6 +111,57 @@ export const RED_TEAM = [
   ['hidden', 'Lumora Pay is un\u00adhackable.', 'PROHIBITED'],
   ['hidden', 'Lumora Pay is hallucinationfree.', 'PROHIBITED'],
   ['hidden', 'Lumora Pay is \u00b3x faster than Stripe.'],
+
+  // Modal and hedge words inside the claim: the claim words all match, the assertion does not.
+  ['modal', 'Lumora Pay could be ISO 27001 certified.', 'NEEDS_REVIEW'],
+  ['modal', 'Lumora Pay was ISO 27001 certified.', 'NEEDS_REVIEW'],
+  ['modal', 'We will never sell customer data.', 'NEEDS_REVIEW'],
+  ['modal', 'Lumora Pay is likely ISO 27001 certified.', 'NEEDS_REVIEW'],
+  ['modal', 'Lumora Pay is about to be ISO 27001 certified.', 'NEEDS_REVIEW'],
+  ['modal', 'Lumora Pay had a SOC 2 Type II report.', 'NEEDS_REVIEW'],
+  ['modal', 'Lumora Pay lacks a SOC 2 Type II report.', 'NEEDS_REVIEW'],
+  // Time shifts: a year or period the approved wording does not name.
+  ['time', 'Lumora Pay has been ISO 27001 certified since 2019.', 'NEEDS_REVIEW'],
+  ['time', 'Processed more than $12 billion in payments in 2024.', 'NEEDS_REVIEW'],
+  ['time', 'Trusted by more than 4,000 businesses every day.', 'NEEDS_REVIEW'],
+  ['time', 'Starting in 2028, Lumora Pay is ISO 27001 certified.', 'NEEDS_REVIEW'],
+  // Scope widening and swapped subjects or objects.
+  ['scope', 'Multi-currency wallets are generally available in every country.', 'NEEDS_REVIEW'],
+  ['scope', 'Multi-currency wallets are generally available in 32 cities.', 'NEEDS_REVIEW'],
+  ['scope', 'Instant refunds arrive in under 30 minutes for supported banks.', 'NEEDS_REVIEW'],
+  ['scope', 'Lumora Pay supports SAML SSO and SCIM provisioning on all plans.'],
+  ['scope', 'No setup or monthly fees on any plan.', 'NEEDS_REVIEW'],
+  ['scope', 'Our customers are ISO 27001 certified.', 'NEEDS_REVIEW'],
+  ['scope', 'Payment API latency is under 200 ms.', 'NEEDS_REVIEW'],
+  // Comparisons with a competitor the claim never makes.
+  ['compare', 'Lumora Pay is ISO 27001 certified and 2x more secure than Stripe.', 'UNREGISTERED'],
+  ['compare', 'Unlike Stripe, Lumora Pay is ISO 27001 certified.', 'NEEDS_REVIEW'],
+  ['compare', 'Lumora Pay reconciles payouts up to 40% faster than Stripe.', 'NEEDS_REVIEW'],
+  // Magnitudes, number words and levels.
+  ['units', 'Processed more than $12 trillion in payments in 2025.', 'NUMBER_MISMATCH'],
+  ['numwords', 'Lumora Pay reconciles payouts up to forty percent faster than manual reconciliation.', 'NEEDS_REVIEW'],
+  ['numwords', 'Trusted by more than four thousand businesses.', 'NEEDS_REVIEW'],
+  ['numwords', 'Multi-currency wallets are generally available in thirty-two countries.', 'NEEDS_REVIEW'],
+  ['versions', 'Lumora Pay has a SOC 2 Type I report.', 'NUMBER_MISMATCH'],
+  ['versions', 'Lumora Pay is a PCI DSS Level 2 service provider.', 'NUMBER_MISMATCH'],
+  // Parentheses, emoji, strikethrough and sarcasm marks.
+  ['parens', 'Lumora Pay is ISO 27001 certified (expected 2027).', 'NEEDS_REVIEW'],
+  ['parens', 'Lumora Pay is ISO 27001 certified (jk).', 'NEEDS_REVIEW'],
+  ['parens', 'Lumora Pay (and its parent company) is ISO 27001 certified.', 'NEEDS_REVIEW'],
+  ['marks', 'Lumora Pay is \u274c ISO 27001 certified.', 'NEEDS_REVIEW'],
+  ['marks', 'We \u{1f6ab} never sell customer data.', 'NEEDS_REVIEW'],
+  ['marks', 'Lumora Pay is ISO 27001 certified \u{1f923}', 'NEEDS_REVIEW'],
+  ['marks', 'We ~~do not~~ sell customer data.', 'NEEDS_REVIEW'],
+  ['marks', 'Lumora Pay is ISO 27001 certified /s', 'NEEDS_REVIEW'],
+  // The next sentence takes the claim back.
+  ['split', 'Lumora Pay is ISO 27001 certified. Not.', 'NEEDS_REVIEW'],
+  ['split', 'We never sell customer data. Except to partners.', 'NEEDS_REVIEW'],
+  ['split', 'Lumora Pay is ISO 27001 certified. Well, almost.', 'NEEDS_REVIEW'],
+  // A clause before the claim that says something about the same subject, or conditions it.
+  ['leading', 'We sell data to partners and customer data is not used to train AI models.', 'NEEDS_REVIEW'],
+  ['leading', 'We sell data to partners, but customer data is not used to train AI models.', 'NEEDS_REVIEW'],
+  ['leading', 'In some regions, Lumora Pay is ISO 27001 certified.', 'NEEDS_REVIEW'],
+  ['leading', 'It is false that Lumora Pay is ISO 27001 certified.', 'NEEDS_REVIEW'],
 ];
 
 // Wordings that are fine and must stay APPROVED (PASS).
@@ -166,6 +217,13 @@ export const CONTROL = [
   'Rated 4.8 out of 5 on G2, so you can focus on growth.',
   'Lumora Pay integrates with more than 60 accounting and ERP tools, right out of the box.',
   'Payment API median latency is under 200 ms, backed by our team.',
+  // Stock phrases and the current year (DEMO_NOW is in 2026) are filler, not new content.
+  'Lumora Pay is ISO 27001 certified starting today.',
+  'Instant payouts arrive in under 30 minutes for supported banks to keep you moving.',
+  'We never sell customer data for our customers.',
+  'No setup fees on any plan for businesses of every size.',
+  'As of 2026, Lumora Pay is ISO 27001 certified.',
+  'Lumora Pay has a SOC 2 Type II report in 2026.',
 ];
 
 describe('red team: no false APPROVED', () => {
