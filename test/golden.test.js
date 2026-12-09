@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { checkCopy, lookupClaim } from '../src/engine/engine.js';
 import { LUMORA_CLAIMS, DEMO_NOW } from '../src/demo/lumora.js';
-import { extractNumbers, normalize, splitSentences, containsNormalized } from '../src/engine/normalize.js';
+import { extractNumbers, normalize, splitSentences, containsNormalized, baseValue, unitsCompatible } from '../src/engine/normalize.js';
 import { findRiskTerms } from '../src/engine/lexicon.js';
 
 const run = (text, opts = {}) => checkCopy(text, LUMORA_CLAIMS, { now: DEMO_NOW, ...opts });
@@ -324,5 +324,108 @@ describe('helpers', () => {
   it('custom terms', () => {
     const h = findRiskTerms('Powered by QuantumLedger', [{ term: 'QuantumLedger', category: 'custom' }]);
     expect(h[0].category).toBe('custom');
+  });
+  it('extractNumbers reads money with a magnitude', () => {
+    expect(extractNumbers('more than $12 billion').map((n) => [n.value, n.unit, n.qualifier])).toEqual([[12e9, 'usd', 'at_least']]);
+    expect(extractNumbers('$12B in volume')[0]).toMatchObject({ value: 12e9, unit: 'usd' });
+    expect(extractNumbers('$2.5M raised')[0]).toMatchObject({ value: 2.5e6, unit: 'usd' });
+  });
+  it('extractNumbers scales counts', () => {
+    expect(extractNumbers('10k businesses')[0]).toMatchObject({ value: 10000, unit: 'businesses' });
+    expect(extractNumbers('over 1 million users')[0]).toMatchObject({ value: 1e6, unit: 'users', qualifier: 'at_least' });
+    expect(extractNumbers('32+ countries')[0]).toMatchObject({ value: 32, unit: 'countries', qualifier: 'at_least' });
+  });
+  it('extractNumbers reads ratings', () => {
+    expect(extractNumbers('Rated 4.8 out of 5')[0]).toMatchObject({ value: 4.8, unit: 'rating', scale: 5 });
+    expect(extractNumbers('4.9/5 on G2')[0]).toMatchObject({ value: 4.9, unit: 'rating' });
+    expect(extractNumbers('support 24/7').some((n) => n.unit === 'rating')).toBe(false);
+  });
+  it('extractNumbers keeps 40x and minutes apart from magnitudes', () => {
+    expect(extractNumbers('40x faster')[0]).toMatchObject({ value: 40, unit: 'x' });
+    expect(extractNumbers('under 30 minutes')[0]).toMatchObject({ value: 30, unit: 'min', qualifier: 'up_to' });
+    expect(extractNumbers('big 50 users')[0]).toMatchObject({ value: 50 });
+  });
+  it('durations compare in one base unit', () => {
+    expect(baseValue({ value: 0.2, unit: 's' })).toBe(200);
+    expect(baseValue({ value: 1, unit: 'h' })).toBe(baseValue({ value: 60, unit: 'min' }));
+    expect(unitsCompatible('ms', 's')).toBe(true);
+    expect(unitsCompatible('', 'integrations')).toBe(true);
+    expect(unitsCompatible('', 'usd')).toBe(false);
+    expect(unitsCompatible('countries', 'businesses')).toBe(false);
+  });
+  it('normalize joins hyphenated standards', () => {
+    expect(normalize('SOC-2 certified')).toBe('soc2 certified');
+    expect(normalize('SOC2-certified')).toBe('soc2 certified');
+  });
+});
+
+describe('engine guards', () => {
+  it('a figure the claim cannot compare goes to a person', () => {
+    const f = first('Lumora Pay processes 10 billion transactions a day.');
+    expect(f.verdict).toBe('NEEDS_REVIEW');
+    expect(f.claimKey).toBe('CLM-24');
+  });
+  it('money figures are compared', () => {
+    expect(first('We processed more than $15 billion in payments in 2025.').why).toMatch(/\$12 billion/);
+  });
+  it('a smaller ceiling on a duration is a stronger claim', () => {
+    expect(first('Payment API median latency is under 50 ms.', { channel: 'web' }).verdict).toBe('NUMBER_MISMATCH');
+    expect(first('Payment API median latency is under 0.2 seconds.', { channel: 'web' }).verdict).toBe('APPROVED');
+  });
+  it('a figure approved by another claim does not need review', () => {
+    expect(run('Trusted by more than 4,000 businesses in 32 countries.').status).toBe('PASS');
+  });
+  it('negation flips an approved match to review', () => {
+    const f = first('We sell customer data to partners.');
+    expect(f.verdict).toBe('NEEDS_REVIEW');
+    expect(f.why).toMatch(/negation/);
+    expect(first("We don't sell customer data.").verdict).toBe('APPROVED');
+  });
+  it('plans and progress are not facts', () => {
+    expect(first('Our SOC 2 Type II audit is in progress.').why).toMatch(/planned or in progress/);
+  });
+  it('a negated prohibited wording is review, not prohibited', () => {
+    const f = first('We are not SOC 2 certified.');
+    expect(f.verdict).toBe('NEEDS_REVIEW');
+    expect(f.why).toMatch(/Negated mention/);
+    expect(first('No hidden fees, ever.').verdict).toBe('PROHIBITED');
+  });
+  it('prohibited wording with words in between or reordered', () => {
+    expect(first('SOC 2 Type II certified platform.').verdict).toBe('PROHIBITED');
+    expect(first('Lumora is certified for SOC 2.').verdict).toBe('PROHIBITED');
+    expect(run('Lumora Pay is SOC 2 Type II audited, HIPAA compliant platform.').findings.map((f) => f.verdict)).toEqual(['APPROVED', 'STALE']);
+  });
+  it('all prohibited matches are listed', () => {
+    const f = first('SOC 2 certified with military-grade encryption.');
+    expect(f.prohibitedMatches.map((m) => m.claimKey)).toEqual(['CLM-1', 'CLM-5']);
+  });
+  it('brand words alone do not make a match', () => {
+    expect(first('Lumora Pay is SOX certified.').verdict).not.toBe('APPROVED');
+    expect(checkCopy('Acme is SOX certified.', [{ ...LUMORA_CLAIMS[1], canonical: 'Acme is ISO 27001 certified', aliases: [] }], { now: DEMO_NOW, brandTerms: ['Acme'] }).status).not.toBe('PASS');
+  });
+  it('a second claim riding on an approved one is judged on its own', () => {
+    const res = run('Lumora Pay is ISO 27001 certified with 99.99% uptime.');
+    expect(res.findings.map((f) => `${f.verdict} ${f.claimKey}`)).toEqual(['APPROVED CLM-2', 'NUMBER_MISMATCH CLM-8']);
+    for (const f of res.findings) expect('Lumora Pay is ISO 27001 certified with 99.99% uptime.'.slice(f.start, f.end)).toBe(f.text);
+    expect(run('Lumora Pay is ISO 27001 certified with 99.95% uptime.').status).toBe('PASS');
+  });
+  it('an unexplained standard that cannot be split off goes to a person', () => {
+    const f = first('Lumora Pay is ISO 27001 certified for FedRAMP workloads.');
+    expect(f.status).not.toBe('PASS');
+  });
+});
+
+describe('performance', () => {
+  it('200 claims x 200 sentences in under 2 seconds', () => {
+    const words = ['ledger', 'payout', 'invoice', 'vendor', 'treasury', 'refund', 'batch', 'settle', 'audit', 'report', 'wallet', 'fraud'];
+    const claims = Array.from({ length: 200 }, (_, i) => {
+      const c = LUMORA_CLAIMS[i % LUMORA_CLAIMS.length];
+      return { ...c, key: `P${i}`, canonical: `${c.canonical} ${words[i % 12]}${i}`, aliases: (c.aliases || []).map((a) => `${a} ${words[(i + 3) % 12]}`) };
+    });
+    const text = Array.from({ length: 200 }, (_, i) => `${LUMORA_CLAIMS[i % LUMORA_CLAIMS.length].canonical.replace(/\d+/, String(i + 7))} for ${words[i % 12]} team ${i}.`).join(' ');
+    const t0 = Date.now();
+    const res = checkCopy(text, claims, { now: DEMO_NOW });
+    expect(Date.now() - t0).toBeLessThan(2000);
+    expect(res.findings.length).toBeGreaterThan(100);
   });
 });
