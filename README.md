@@ -4,6 +4,8 @@
 
 Marketing, sales and PR repeat claims like "SOC 2 Type II", "99.95% uptime" or "trusted by 4,000 businesses", and each one is only true while its evidence holds. When a report lapses or a release is rolled back, nobody knows which web pages, decks and emails now say something false.
 
+**Demo video (2 min):** https://youtu.be/yx011KZzAnA
+
 ![How ProofLedger works](docs/architecture.png)
 
 ## For judges: 10 minute test path
